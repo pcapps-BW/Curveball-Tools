@@ -1,0 +1,9 @@
+{
+  "repo_dir": "C:\\Users\\YOURNAME\\Documents\\GitHub\\ipeng-config-backup",
+  "output_dir": "C:\\Users\\YOURNAME\\Downloads",
+  "repo_url": "https://github.com/Bandwidth/ipeng-config-backup.git",
+  "branch": "backups",
+  "text_cache_mb": 256,
+  "theme": "light",
+  "netbox_url": "https://netbox.bandwidth.com"
+}

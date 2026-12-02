@@ -1,0 +1,69 @@
+"""Messages that worker threads put on the GUI's queue. Named fields instead of positional tuples; the GUI maps
+each type to a handler."""
+from __future__ import annotations
+
+from typing import NamedTuple
+
+from results import AuditResult
+
+
+class Synced(NamedTuple):          # pull finished, no audit requested: just the device list
+    sync_info: dict | None
+    inventory: AuditResult
+
+
+class AuditDone(NamedTuple):
+    result: AuditResult
+    sync_info: dict | None
+    pattern: str
+    use_regex: bool
+    commit: str                    # commit that was on disk when the audit ran
+
+
+class Cancelled(NamedTuple):
+    sync_info: dict | None
+    inventory: AuditResult | None  # rescan if a pull happened before the cancel
+
+
+class Failed(NamedTuple):
+    message: str
+
+
+class Exported(NamedTuple):
+    paths: list[str]
+
+
+class ExportFailed(NamedTuple):
+    message: str
+
+
+class NbProgress(NamedTuple):
+    fetched: int
+    total: int
+
+
+class NbDone(NamedTuple):
+    info: dict
+
+
+class NbFailed(NamedTuple):
+    message: str
+
+
+NETBOX_MESSAGES = (NbProgress, NbDone, NbFailed)  # these don't touch the audit/pull busy lock
+
+
+class PingLine(NamedTuple):        # one line of ping output, with the running totals
+    session: int
+    text: str
+    failed: bool
+    summary: str
+
+
+class PingEnded(NamedTuple):
+    session: int
+    summary: str
+    reason: str
+
+
+BACKGROUND_MESSAGES = NETBOX_MESSAGES + (PingLine, PingEnded)  # run alongside audits: never release the audit lock

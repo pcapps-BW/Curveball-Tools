@@ -15,6 +15,34 @@ that's bitten this project before.
 
 ---
 
+## v2.69 — 2026-12-02
+
+### Autotester 1250 field accepts a hostname (not just an IP)
+
+The Autotester's 1250 field now takes a loopback IP **or** a hostname/CLLI, the
+same way the GSX field already accepts a name or IP. New `_resolve_1250()` in
+app.py is the 1250 twin of `_resolve_gsx()`:
+
+- An IP passes straight through (the escape hatch for when NetBox is wrong).
+- A hostname (e.g. `ALBQNMMA664`) resolves via NetBox `device_mgmt_ips`, whose
+  primary_ip4 is the 1250 loopback -- the SSH target the whole trace keys on.
+- Unlike the GSX (interchangeable mgmt cards), the 1250 has ONE canonical SSH
+  target, so the loopback is always the chosen IP; the ping only annotates
+  reachable-vs-not in the job log, it never swaps in a Ge-port IP that happens to
+  answer ICMP.
+- The resolved IP is seeded into the job log ("resolved 1250 'X' -> IP via
+  NetBox") so the user sees what the hostname became, same as the GSX.
+
+Runs in the request (NetBox + one ping, no SSH). Label/placeholder updated to
+"1250 loopback IP or hostname". Web Autotester only, matching where the GSX
+name-or-IP feature lives.
+
+Note: five other 1250-input routes (SoR, DS1 PMs, Discovery/Fiber/Health/OSPF via
+_simple_1250_route, DS1 Test Builder) still require an IP -- easy follow-up to
+point them at `_resolve_1250` too if wanted.
+
+---
+
 ## v2.68 — 2026-11-10
 
 ### Fix: false TDM LOS flag from an unanchored alarm match (ALBQNMMA664)

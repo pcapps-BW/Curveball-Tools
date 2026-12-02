@@ -65,7 +65,7 @@ app = Flask(__name__)
 
 # Shown next to the "Built by P. Capps" watermark on every page.
 # Bump this with each release (keep in sync with CHANGELOG.md).
-APP_VERSION = "v2.68"
+APP_VERSION = "v2.69"
 
 
 @app.context_processor
@@ -233,6 +233,64 @@ def _resolve_gsx(raw):
         note = ("resolved GSX '{}' -> {} via NetBox -- NONE of its {} "
                 "address(es) answered ping; trying this one anyway".format(
                     raw, chosen, len(flat)))
+    return chosen, note, None
+
+
+def _resolve_1250(raw):
+    """
+    Accept a 1250 loopback IP *or* a hostname/CLLI, return (ip, note, error).
+
+    The 1250 twin of _resolve_gsx, pointed at the 1250 in NetBox instead of the
+    GSX. An IP passes straight through -- the escape hatch for when NetBox is
+    wrong (four consecutive NetBox lookup bugs on 2026-10-01 make that a real
+    need, not paranoia). A hostname is the site CLLI (e.g. ALBQNMMA664); it is
+    resolved through NetBox `device_mgmt_ips`, whose primary_ip4 is the 1250's
+    loopback -- the SSH target the whole trace keys on.
+
+    Unlike the GSX (interchangeable management cards), the 1250 has ONE canonical
+    SSH target: its loopback. So the loopback/primary is always the chosen IP;
+    the ping is only to annotate reachable-vs-not in the note, never to swap in a
+    different address (a Ge-port IP that answers ping is not a substitute for the
+    loopback the router-id trace needs). If NetBox has no primary_ip4 but does
+    have other addresses, the first is used with a clear note.
+
+    Runs IN THE REQUEST: NetBox (fast) + one ICMP ping only, no SSH (that belongs
+    in the job thread). ping != SSH, so the chosen IP is "reachable", not "logged
+    into"; the job reports the real connect outcome.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return None, None, "Enter a 1250 loopback IP or hostname."
+    if _valid_ip(raw):
+        return raw, None, None
+
+    # Guard against a half-typed IP being treated as a device name.
+    if re.match(r'^[\d.]+$', raw):
+        return None, None, ("'{}' is not a complete IP address (need 4 octets) "
+                            "and is not a hostname.".format(raw))
+
+    from netbox_client import NetboxClient, load_netbox_config
+    from gsx_client import ping_host
+    nb_url, nb_token = load_netbox_config()
+    nb = NetboxClient(nb_url, nb_token)
+    if not nb.ok():
+        return None, None, ("'{}' is a hostname, but NetBox is not configured to "
+                            "resolve it to an IP. Enter the loopback IP instead."
+                            .format(raw))
+
+    ips, warns, _iface_by_ip = nb.device_mgmt_ips(raw)
+    if not ips:
+        return None, None, ("Could not resolve '{}' to a 1250 IP via NetBox: {}"
+                            .format(raw, warns[0] if warns
+                                    else "no management IPs on that device"))
+
+    chosen = ips[0]   # primary_ip4 = the loopback; the SSH target, as-is
+    if ping_host(chosen):
+        note = "resolved 1250 '{}' -> {} via NetBox (ping-confirmed)".format(
+            raw, chosen)
+    else:
+        note = ("resolved 1250 '{}' -> {} via NetBox -- the loopback did not "
+                "answer ping; trying it anyway".format(raw, chosen))
     return chosen, note, None
 
 
@@ -462,9 +520,9 @@ def page_autotester():
 def api_autotester_run():
     f = request.form
     cfg = secure_config.load_config_silent()
-    ip_1250 = (f.get("ip_1250") or "").strip()
-    if not _valid_ip(ip_1250):
-        return jsonify(error="Enter a valid 1250 IP (4 octets, e.g. 10.111.131.77)."), 400
+    ip_1250, note_1250, err_1250 = _resolve_1250(f.get("ip_1250"))
+    if err_1250:
+        return jsonify(error=err_1250), 400
     ds1_raw = (f.get("ds1_list") or "").strip()
     ds1_list, _ds1_notes = expand_ds1_list(ds1_raw)
     if not ds1_list:
@@ -490,7 +548,8 @@ def api_autotester_run():
         "slack_webhook": slack_webhook,
     }
     job_id = _launch_job(ip_1250, _warn_after(len(ds1_list)),
-                          lambda: autotester_standalone.run(params))
+                          lambda: autotester_standalone.run(params),
+                          initial_log=["[{}]".format(note_1250)] if note_1250 else None)
     return jsonify(job_id=job_id)
 
 
