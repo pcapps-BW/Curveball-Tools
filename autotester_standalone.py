@@ -364,13 +364,18 @@ def run(params):
     ds1_pms = c1250.query_ds1_pms(list(ds1_map.keys()))
 
     # Fiber/IXC uplink health for the DIAGNOSTIC SUMMARY (per-1250, read-only).
-    #   NNI physical  -> ge-tsX/1        (errors, laser)
-    #   EVC logical   -> ge-tsX/1.0      (Rx discards)
+    #   NNI physical  -> ge-/xe-tsX/1     (errors, laser)
+    #   EVC logical   -> ge-/xe-tsX/1.0   (Rx discards)
+    # UPLINK PREFIX: most sites uplink on ge- (1G), but some markets are 10G and
+    # use xe- (confirmed PITBPADT234, 2026-12-02: xe-ts2/1 / xe-ts5/1). Same slots
+    # (ts2/ts5) and same .0 sub-interface structure either way. The prefix is
+    # detected per slot from the show-interfaces summary already in hand -- no
+    # extra device call -- so an xe- market is no longer silently skipped.
     # IN-SERVICE GATE: a fiber port is only health-checked if its .0 sub-interface
-    # is configured (all uplink config lives on ge-tsX/1.0). The sub-int appears
-    # in "show interfaces" regardless of up/down, so a configured-but-down port
-    # is still checked and flagged (real fault); a truly unused port with no .0
-    # is skipped entirely (avoids false -40 dBm "dark port" noise).
+    # is configured (all uplink config lives on the .0). The sub-int appears in
+    # "show interfaces" regardless of up/down, so a configured-but-down port is
+    # still checked and flagged (real fault); a truly unused port with no .0 is
+    # skipped entirely (avoids false -40 dBm "dark port" noise).
     try:
         intf_summary = c1250.run("show interfaces | no-more")
     except Exception:
@@ -379,13 +384,25 @@ def run(params):
 
     fiber_results = {}
     evc_results = {}
-    for port, slot in (("ge-ts2/1", "ts2"), ("ge-ts5/1", "ts5")):
+    for slot in ("ts2", "ts5"):
+        # Pick whichever uplink prefix is actually in service on this slot.
+        port = None
+        for pfx in ("ge", "xe"):
+            cand = "{}-{}/1".format(pfx, slot)
+            if "{}.0".format(cand) in intf_summary:
+                port = cand
+                break
+        if port is None:
+            if gate_ok:
+                progress("  {} uplink (ge-/xe-{}/1) has no sub-interface -- "
+                         "not in service, skipping".format(slot, slot))
+                continue
+            # Summary pull failed -- don't gate; fall back to the ge- default so
+            # a check still runs rather than silently dropping it.
+            port = "ge-{}/1".format(slot)
         subif = "{}.0".format(port)
-        # Skip a port with no configured sub-interface. If the summary pull
-        # failed, don't gate (check anyway) rather than silently drop the check.
-        if gate_ok and subif not in intf_summary:
-            progress("  {} has no sub-interface -- not in service, skipping".format(port))
-            continue
+        # The transceiver commands below key on the SLOT (ts2/ts5), so they are
+        # unaffected by the ge-/xe- prefix.
         try:
             pm24 = c1250.run("show interfaces physical pm 24hour {} | no-more".format(port))
             pm15 = c1250.run("show interfaces physical pm 15min {} | no-more".format(port))

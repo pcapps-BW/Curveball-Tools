@@ -15,6 +15,23 @@ that's bitten this project before.
 
 ---
 
+## v2.70 — 2026-12-02
+
+### Autotester uplink scrape now matches xe- (10G) markets, not just ge-
+
+The 1250 fiber/uplink health check hardcoded `ge-ts2/1` and `ge-ts5/1`, so a
+market whose uplinks are 10G `xe-` (confirmed PITBPADT234: xe-ts2/1 / xe-ts5/1)
+was skipped entirely -- no fiber errors, laser levels, or EVC health for that
+site. Now, for each uplink slot (ts2/ts5), the autotester detects the in-service
+prefix (ge- or xe-) from the `show interfaces` summary it already pulls -- zero
+extra device calls -- and checks whichever is present. Backward-compatible (ge-
+sites unchanged), handles a mixed site per-slot, and falls back to ge- only if
+the summary read failed. The transceiver commands key on the slot (ts2/ts5), so
+they were already prefix-agnostic; check_fiber_health uses the port name only as
+a label, so no downstream change was needed.
+
+---
+
 ## v2.69 — 2026-12-02
 
 ### Autotester 1250 field accepts a hostname (not just an IP)
