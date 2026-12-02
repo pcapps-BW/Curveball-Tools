@@ -1613,12 +1613,81 @@ def mux_xconnect_status(mux):
     return lines
 
 
+def muse_xconnect_status(ds1, muse_1250, loopback_1250, l2t_1800, peerless=False):
+    """
+    Validate the MUSE pseudowire cross-connect across the 1250 <-> 1800 segment
+    -- the sibling of mux_xconnect_status, one hop up the route.
+
+    The DS1 is bound to a MUSE pseudowire on the 1250 (`layer2-transport
+    MUSE_xxxx` on ds1-tsX/N), and the OC sub-channel on the 1800 carries the
+    other end of that same pseudowire (its own `layer2-transport MUSE_xxxx` with
+    a `remote-tpe` pointing back at the 1250). "Built as expected" is the
+    two-source agreement -- same MUSE both ends, and the 1800's remote-tpe is
+    this 1250's loopback. A mismatch means the circuit is mis-wired or a binding
+    drifted, which clean PMs would not reveal.
+
+    muse_1250     : the MUSE the 1250 binds this DS1 to (ds1_map 'muse_id'); "?" /
+                    None means the 1250 has no pseudowire on this DS1.
+    loopback_1250 : this 1250's loopback IP -- what the 1800 remote-tpe should be.
+    l2t_1800      : the 1800's parsed layer2-transport entry for this DS1's OC
+                    sub-channel ({'muse','remote_tpe',...} from
+                    chassis_config.parse_layer2_transport), or None if not read.
+    peerless      : Peerless circuits end at the 1800 (no MUX/GSX) but DO have a
+                    1250<->1800 pseudowire, so this check still applies -- the
+                    flag is accepted for symmetry and only suppresses output if a
+                    caller explicitly wants it.
+
+    Returns a list of report lines (always-emit, like the loop/MUX blocks), or []
+    when there is genuinely nothing to validate.
+    """
+    m1250 = (muse_1250 or "").strip()
+    lines = ["  XCONNECT STATUS (1250 <-> 1800):"]
+
+    # 1250 end: is the DS1 bound to a MUSE pseudowire at all?
+    if not m1250 or m1250 in ("?", "None"):
+        lines.append("  [ !! ] 1250 {} is not bound to a MUSE pseudowire -- the "
+                     "1250 end of the xconnect is not built".format(ds1))
+        return lines
+
+    # 1800 end: did we read a layer2-transport binding for the sub-channel?
+    if not l2t_1800:
+        lines.append("  [ -- ] 1800 layer2-transport not read -- 1250 binds {} "
+                     "(1800 end unconfirmed)".format(m1250))
+        return lines
+
+    m1800 = (l2t_1800.get("muse") or "").strip()
+    rtpe  = (l2t_1800.get("remote_tpe") or "").strip()
+    lb    = (loopback_1250 or "").strip()
+
+    # MUSE consistency across the two ends.
+    if m1800 and m1800 == m1250:
+        lines.append("  [ OK ] MUSE {} binds both ends (1250 ds1-{} <-> 1800)".format(
+            m1250, ds1))
+    elif m1800:
+        lines.append("  [ !! ] MUSE mismatch -- 1250 binds {}, the 1800 sub-channel "
+                     "binds {}".format(m1250, m1800))
+    else:
+        lines.append("  [ -- ] 1800 binding has no MUSE parsed -- 1250 binds {}".format(
+            m1250))
+
+    # remote-tpe: the 1800 end must point back at THIS 1250.
+    if rtpe and lb and rtpe == lb:
+        lines.append("  [ OK ] 1800 remote-tpe {} points back to this 1250".format(rtpe))
+    elif rtpe:
+        lines.append("  [ !! ] 1800 remote-tpe {} does NOT match this 1250 loopback "
+                     "{} -- the binding points somewhere else".format(rtpe, lb or "?"))
+    else:
+        lines.append("  [ -- ] 1800 binding has no remote-tpe to confirm the far end")
+    return lines
+
+
 def build_diagnostic_summary(ds1_list, ds1_map, pm_results, oc12_results,
                              hub_results, mux_results, all_oc12_stats,
                              all_t3_stats, peerless, errors, gsx_pm_results=None,
                              fiber_results=None, evc_results=None,
                              ospf_events_raw=None, ldp_session_raw=None,
-                             gsx_t3_results=None, loop_1250=None):
+                             gsx_t3_results=None, loop_1250=None,
+                             l2t_results=None):
     gsx_pm_results  = gsx_pm_results or {}
     loop_1250 = loop_1250 or {}   # ds1 -> list of 1250 maintenance loops
     _ces_disabled = []   # DS1s needing the CES-enable MOP (see end of fn)
@@ -1718,6 +1787,22 @@ def build_diagnostic_summary(ds1_list, ds1_map, pm_results, oc12_results,
             lines.append(loop_check.status_line(
                 "GSX T1", bool(_lgsx), _lgsx or ""))
         lines.append("")
+
+        # MUSE pseudowire cross-connect validation (1250 <-> 1800): the DS1's
+        # MUSE binding on the 1250 vs the 1800 sub-channel's layer2-transport
+        # (same MUSE, remote-tpe points back to this 1250). Applies to Peerless
+        # too (those still ride a 1250<->1800 pseudowire).
+        _info      = ds1_map.get(ds1, {})
+        _muse_1250 = _info.get("muse_id")
+        _lb_1250   = _info.get("loopback_ip")
+        _by_muse   = (l2t_results or {}).get(ds1) or {}
+        _l2t_1800  = _by_muse.get((_muse_1250 or "").strip())
+        if _l2t_1800 is None and len(_by_muse) == 1:
+            _l2t_1800 = next(iter(_by_muse.values()))
+        _mx = muse_xconnect_status(ds1, _muse_1250, _lb_1250, _l2t_1800)
+        if _mx:
+            lines.extend(_mx)
+            lines.append("")
 
         # MUX cross-connect validation -- is the binding that is UP the one we
         # expect? (ACR/CEM side joined to the GSX CE side.) None on Peerless.
@@ -2300,6 +2385,29 @@ def self_test(verbose=True):
     ais_23 = "major 2026-11-10 R-DS1AIS-P ces port-name=ds1-ts3/23\n"
     chk("AIS not flagged off ts3/23", alarm_on_ds1(ais_23, 'DS1AIS', 'ts3/2'), False)
     chk("empty pm -> no flag", alarm_on_ds1("", 'DS1LOS-L', 'ts3/2'), False)
+
+    # ---- MUSE pseudowire xconnect (1250 <-> 1800) ----
+    good = muse_xconnect_status("ts3/2", "MUSE_5805", "10.111.131.77",
+                                {"muse": "MUSE_5805", "remote_tpe": "10.111.131.77"})
+    chk("muse match -> OK line", any("MUSE MUSE_5805 binds both ends" in l for l in good), True)
+    chk("remote-tpe match -> OK", any("points back to this 1250" in l for l in good), True)
+    chk("good has no !! lines", any("[ !! ]" in l for l in good), False)
+
+    mm = muse_xconnect_status("ts3/2", "MUSE_5805", "10.111.131.77",
+                              {"muse": "MUSE_9999", "remote_tpe": "10.111.131.77"})
+    chk("muse mismatch flagged", any("MUSE mismatch" in l for l in mm), True)
+
+    rt = muse_xconnect_status("ts3/2", "MUSE_5805", "10.111.131.77",
+                              {"muse": "MUSE_5805", "remote_tpe": "10.9.9.9"})
+    chk("remote-tpe mismatch flagged",
+        any("does NOT match this 1250 loopback" in l for l in rt), True)
+
+    chk("no 1250 MUSE -> not-built",
+        any("1250 end of the xconnect is not built" in l
+            for l in muse_xconnect_status("ts3/2", "?", "10.0.0.1", {"muse": "X"})), True)
+    chk("no 1800 read -> unconfirmed",
+        any("1800 end unconfirmed" in l
+            for l in muse_xconnect_status("ts3/2", "MUSE_5805", "10.0.0.1", None)), True)
 
     print()
     if fails:

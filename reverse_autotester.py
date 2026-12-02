@@ -872,6 +872,20 @@ def render(hops, ctx):
     })
     if _xc_lines:
         out += [""] + _xc_lines
+    # MUSE pseudowire XCONNECT STATUS (1250 <-> 1800) -- the segment above the
+    # MUX. The reverse walk reached the 1250 via the 1800's layer2-transport, so
+    # it already holds both ends: the MUSE and the remote-tpe it followed, and
+    # the 1250 it landed on (matched on that same MUSE). Rendered by the same
+    # helper as the forward autotester so the two reports read identically; here
+    # it confirms the wiring the walk traversed.
+    if ctx.get("muse"):
+        _mx_lines = output_builders.muse_xconnect_status(
+            ctx.get("ds1_1250") or "?",
+            ctx.get("muse"),
+            ctx.get("loopback_1250"),
+            {"muse": ctx.get("muse"), "remote_tpe": ctx.get("remote_tpe")})
+        if _mx_lines:
+            out += [""] + _mx_lines
     # LDP STATUS -- 1250 session uptime + last bounce, always shown (same helper
     # and wording as the forward autotester / OSPF Events / IXC Check).
     if "ldp_session_raw" in ctx:

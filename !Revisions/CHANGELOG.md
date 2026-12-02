@@ -15,6 +15,45 @@ that's bitten this project before.
 
 ---
 
+## v2.71 — 2026-12-02
+
+### XCONNECT check extended to the 1250 <-> 1800 segment (TODO #1)
+
+The xconnect validation existed only at the MUX (CEM binding, v2.53). Added the
+MUSE pseudowire cross-check one hop up -- the 1250<->1800 segment -- as a
+two-source validation in the same shape:
+
+```
+  XCONNECT STATUS (1250 <-> 1800):
+  [ OK ] MUSE MUSE_5805 binds both ends (1250 ds1-ts3/2 <-> 1800)
+  [ OK ] 1800 remote-tpe 10.111.131.77 points back to this 1250
+```
+
+"Built as expected" is the two ends AGREEING: the DS1's MUSE binding on the 1250
+(`layer2-transport MUSE_xxxx` on ds1-tsX/N) must match the 1800 sub-channel's
+`layer2-transport` MUSE, and the 1800's `remote-tpe` must be this 1250's
+loopback. A MUSE mismatch or a remote-tpe pointing elsewhere is flagged `[ !! ]`
+-- a mis-wired or drifted binding that clean PMs would not reveal.
+
+- New `output_builders.muse_xconnect_status()`, mirroring `mux_xconnect_status`.
+  Always-emit; `[ -- ]` when the 1250 has no MUSE on the DS1, or the 1800 end
+  wasn't read.
+- **Forward autotester**: reads the 1800 `layer2-transport` per OC sub-channel
+  (one scoped config read, cached, parsed with the existing
+  `chassis_config.parse_layer2_transport`) and renders the block above the MUX
+  xconnect. Applies to Peerless too (those still ride a 1250<->1800 pseudowire).
+- **Reverse autotester**: renders the same block from the ctx it already holds
+  (it reached the 1250 via the 1800's layer2-transport, so it has both ends) --
+  confirming the wiring the walk traversed, identical format to the forward.
+- Self-tests cover MUSE match, MUSE mismatch, remote-tpe mismatch, no-1250-MUSE,
+  and 1800-not-read.
+
+The full-route xconnect picture is now: 1250<->1800 (MUSE pseudowire, this
+release) + MUX CEM (v2.53). Still needs a live run to prove the 1800
+layer2-transport read end-to-end on the forward path.
+
+---
+
 ## v2.70 — 2026-12-02
 
 ### Autotester uplink scrape now matches xe- (10G) markets, not just ge-

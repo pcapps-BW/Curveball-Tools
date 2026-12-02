@@ -27,6 +27,7 @@ from npt1250_client import NPT1250Client
 from device_base import CredentialError, prompt_ip
 from npt1800_client import NPT1800Client
 import mux4216_client
+import chassis_config
 from mux4216_client import MUX4216Client
 from gsx_client import (GSXClient, find_plink, find_live_ip,
                         connect_first_live, node_names_match)
@@ -458,6 +459,7 @@ def run(params):
     loc_codes      = {}   # ds1 -> loc
     peerless_all   = {}   # ds1 -> slot (customer)
     hub_results    = {}   # ds1 -> {hub_name, hub_ip, hub_hostname} (for builders)
+    l2t_by_ds1     = {}   # ds1 -> {muse: {muse, remote_tpe, ...}} 1800 layer2-transport
     for hub_ip, group in hub_groups.items():
         c1800 = NPT1800Client(hub_ip, infra_user, infra_pass)
         try:
@@ -504,6 +506,29 @@ def run(params):
         except Exception as e:
             nni_result = {"status": "error", "prefix": prefix}
             progress("  [!] NNI resolve/read failed: {}: {}".format(type(e).__name__, e))
+
+        # Layer2-transport (MUSE pseudowire) binding per DS1 -- the 1800 end of
+        # the 1250<->1800 xconnect. One scoped config read per unique OC
+        # sub-channel (cached), parsed with the same reader the reverse walk
+        # uses. Best-effort: a failed read leaves the xconnect "1800 end
+        # unconfirmed" rather than dropping the whole hub.
+        _l2t_cache = {}
+        for _ds1, _oc12 in oc12_map.items():
+            if not _oc12:
+                continue
+            if _oc12 in _l2t_cache:
+                l2t_by_ds1[_ds1] = _l2t_cache[_oc12]
+                continue
+            try:
+                _raw_l2t = c1800.run(
+                    "show configuration interfaces {} | display-set | no-more".format(_oc12), 60)
+                _by_muse, _ = chassis_config.parse_layer2_transport(_raw_l2t, iface_hint=_oc12)
+            except Exception as _e:
+                _by_muse = {}
+                progress("  [!] 1800 layer2-transport read {} failed: {}".format(
+                    _oc12, str(_e)[:60]))
+            _l2t_cache[_oc12] = _by_muse
+            l2t_by_ds1[_ds1] = _by_muse
 
         c1800.close()
 
@@ -834,7 +859,8 @@ def run(params):
             hub_results, mux_results_all, oc12_stats_all,
             t3_stats_all, peerless_all, step1_errors_all, gsx_pm_results,
             fiber_results, evc_results, ospf_events_raw, ldp_session_raw,
-            gsx_t3_results=gsx_t3_results, loop_1250=loop_1250)
+            gsx_t3_results=gsx_t3_results, loop_1250=loop_1250,
+            l2t_results=l2t_by_ds1)
         emit(ds1_diag_text)
         emit("")
         diag_text_parts.append(ds1_diag_text)
