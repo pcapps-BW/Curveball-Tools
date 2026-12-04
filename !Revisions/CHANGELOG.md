@@ -15,6 +15,44 @@ that's bitten this project before.
 
 ---
 
+## v2.79 — 2026-12-04
+
+### SEARN: referral clean-up after the first long-ticket run (NOE-5397, 82 comments)
+
+A long, vendor-heavy ticket exposed a lot of noise. Fixed:
+
+- **Referrals show only what exists.** Blank Contact/Phone/Email/Ticket#/Thread
+  lines are gone, and parties with no details at all collapse into one "Also
+  mentioned" line instead of five dashes each.
+- **A bare label is no longer a summary.** A note whose first line is just
+  "Current status:" now carries the line after it. Attachment-only comments say so.
+- **Contacts:** phrases like "Customer Circuit", "Data Showing", "Escalation
+  Manager", "Degradedcase Impact" were being read as people. Wider stop list.
+- **Emails:** CLI prompts (pcapps@ces01.jfk1) and our own @bandwidth.com
+  addresses no longer land on a vendor's card.
+- **Phones:** a stray leading "(" is stripped.
+- **Tickets:** "TTN-0010438305CUSTOMER" (text glued on by table cells) is dropped
+  in favour of the clean id; `adf_to_text` now ends table cells with a newline so
+  it stops happening at the source. TTN- always belongs to Zayo and RE- to
+  Telamon, so they no longer show up as "not tied to a party".
+- **Threads:** only real subjects (labelled, or quoted with " | " / " - "
+  separators, under 200 chars); Re:/Fwd:/[External] prefixes stripped so replies
+  de-duplicate. Pasted email bodies are no longer listed as threads.
+- **Escalation:** role-only rows (NCC, LEC) with no ticket are dropped; a specific
+  level ("2nd level") is not overwritten by a later bare "escalation" mention; a
+  vendor's TAC or management is not counted as an internal team.
+- **Summary:** when the title's middle segment is only a homing/carrier tag
+  ("JFK"), "What's broken" takes the first clause of the status segment
+  ("Chronic UNI Escalation  [JFK]"). Automated tool posts are left out of "Done
+  so far".
+- **Report panel encoding (app.py):** reports are read as utf-8 (falling back to
+  the platform default), which fixes the "â€œ" mojibake from curly quotes.
+
+Name and thread detection remain pattern matches; expect more of these as other
+tickets are run.
+
+---
+
 ## v2.78 — 2026-12-04
 
 ### SEARN: "Internal teams engaged" listed one per line

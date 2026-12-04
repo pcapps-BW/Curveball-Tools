@@ -1,0 +1,319 @@
+Netops Device and Config Pool - release notes
+Numbering: small change = 1.1, 1.2, ...   large change = 2.0, 3.0, ...
+
+2.9 (Curveball Tools) - fixes from a bug check of 2.4 - 2.8.
+     - A login the device rejected is no longer kept. Before, the wrong login stayed in session memory (and in Windows
+       Credential Manager if Remember was ticked) and was pre-filled next time. Now, when a tool reports the device
+       rejected the login, the saved logins are cleared and the Tool output says so. (The message no longer claims
+       "nothing was saved".) Limit: a wrong GSX login is not reported by the tool as a rejected login (it shows as an
+       SSH failure), so it is not cleared automatically; use View > Forget saved tool logins.
+     - JIRA ticket box: the red "must look like NOE-1234" message no longer appears after the first character you type
+       and no longer sticks after the ticket is fixed. It only shows when what you typed cannot become a ticket, and the
+       normal hint comes back once it is fine again.
+     - If ticking Remember in Windows Credential Manager fails to save, the Tool output now says so (the login is still
+       kept for the session).
+     - The 30-minute idle timeout is now enforced by a timer (checked every minute), so unused logins are wiped from
+       memory on time instead of only when the next login window asks for them.
+     - Files changed: netops_pool_gui.py, curveball.py, curveball_login.py, credstore.py, settings.py (version).
+       No new files.
+     - Not tested against a real device rejecting a login, or a real Credential Manager failure (tested with fakes).
+
+2.8 (Curveball Tools) - a draggable divider between the device tables and the bottom tabs.
+     - Drag the bar between the device tables (top) and the Details / Ping log / Tool output tabs (bottom) up or down to
+       give either one more room, for example to read more tool output or to see more devices. The tables take any extra
+       height when you make the window taller.
+     - The divider position is remembered with the rest of the window layout (in ui_prefs.json). It is kept between 20%
+       and 90% of the height, so a bad saved value cannot hide either section. View > Reset window layout puts it back
+       to the default (about 70% tables / 30% output).
+     - Files changed: netops_pool_gui.py, layout.py, settings.py (version). No new files.
+     - Not seen on screen here (logic tested with fakes): check that the bar can be grabbed and dragged, that the
+       position is still there after closing and reopening, and that dark mode looks right.
+
+2.7 (Curveball Tools) - code cleanup, no change in what you see or do.
+     - The NetBox login and the Curveball tool login windows now share one base (window setup, Cancel / OK buttons,
+       Return and Escape, taking focus) instead of two copies of it.
+     - New file: modal.py. Files changed: netbox_login.py, curveball_login.py, check_setup.py (lists the new file),
+       settings.py (version).
+     - Not seen on screen here (logic tested with fakes): after updating, open Sync device info from NetBox and a
+       Curveball tool and check that Return = OK, Escape = Cancel, and the login window sits on top of the main window.
+
+2.6 (Curveball Tools) - code cleanup, no change in what you see or do.
+     - The Ping log and Tool output tabs now share one set of helpers (building the tab, adding a line, trimming old
+       lines, clearing) instead of two near-identical copies.
+     - The device filter and the Details tab now read a Curveball device's NetBox site and circuits through one shared
+       lookup, so they can no longer drift apart.
+     - Files changed: netops_pool_gui.py, settings.py (version). No new files.
+     - Not seen on screen here (logic tested with fakes): check the Ping log and Tool output tabs (Clear, Copy, long
+       output scrolling) and the Details tab after updating.
+
+2.5 (Curveball Tools) - the Details box shows why a device matched the filter.
+     - With text in Filter devices, click a device (one click): every place that text appears in the Details box is
+       highlighted green (not case sensitive): hostname, serial, site, site group / type, physical address, circuit IDs,
+       interface names and IP addresses. The color works in light and dark mode. No filter, or no occurrence in the
+       Details box = no highlight. Nothing else changed in how the filter works.
+     - Files changed: netops_pool_gui.py, theme.py, settings.py (version). No new files.
+     - Not seen on screen here (logic tested with a fake Details box).
+
+2.4 (Curveball Tools) - saved logins for the tools, and an optional JIRA ticket.
+     - Tool logins (1250/1800/MUX, and GSX for Autotester / SoR Collect) are now kept in this window's memory for the
+       session and filled in for the next run. They are cleared when you close the window or after 30 minutes with no
+       tool run. They are never written to a file, a log or a command line.
+     - New box in the login window: "Remember in Windows Credential Manager" (off by default; shown only when the
+       optional keyring package works). Ticked = the logins are stored in the Windows account's own encrypted store
+       under this program's own entries (service netops_pool). Unticking it on a later run deletes them.
+     - View > Forget saved tool logins clears the session memory and the Credential Manager entries.
+     - New optional "JIRA ticket" box (NOE-1234) for every tool except SoR Collect (it does not post). Filled in, the
+       tool posts its own report to that ticket when it finishes; empty, nothing is posted. The tool's "[JIRA]" result
+       line is also shown in the status bar. The Jira email and API token are the ones the Curveball Tools already
+       have saved (JIRA_EMAIL in autotester_config.txt, the token in Windows Credential Manager under "curveball");
+       this program only checks that they exist (it never reads the token into the window) and shows a warning in
+       the login window when they are missing.
+     - Check_Setup shows whether keyring works (INFO only, optional: python -m pip install keyring).
+     - New file: credstore.py. Files changed: curveball.py, curveball_login.py, netops_pool_gui.py, check_setup.py,
+       settings.py (version).
+     - Not tested on screen or against a real Jira / Credential Manager here (logic tested with fakes).
+
+
+2.3 (Curveball Tools) - version 1.31 plus the Curveball Tools. Everything built in 1.24-1.31 is now in version 2, and
+     version 2.3 is the one to use going forward (version 1 is no longer developed). Nothing new was written for 2.3: it
+     joins version 1.31 and version 2.2.
+     From version 1.31 (and 1.24-1.30): Line column sorts by number of lines matched, Details box scroll bar, Curveball
+     site type / address / group, circuit IDs with their IP addresses, Filter devices finds all of that, regex removed
+     ("Input is not Case sensitive" note, plain-text search only). See entries 1.31 - 1.24 below.
+     From version 2.2: Curveball Tools in the right-click menu (Autotester, DS1 PMs, Fiber Utilization, 1250 Health
+     Check, NPT-1250 Discovery, OSPF/LDP, Site Sweep, SoR Collect), the Tool output tab, View > Curveball Tools status.
+     The Regex box, Examples drop-down and Regex help that 2.2 still had are gone, as in 1.30.
+     New files compared with 1.31: curveball.py, curveball_login.py, curveball_runner.py. Removed compared with 2.2:
+     regex_help.py. Coming from 1.x: see UPGRADE_FROM_V1.txt.
+
+
+2.2 (Curveball Tools) - SoR Collect, alphabetical tool list, and Clear now also clears the report.
+     - New runnable tool: SoR Collect (one site). It records every DS1 on the 1250 you pick (it runs the forward
+       Autotester) into the Curveball Tools inventory cache and reports what changed since the last collection. It asks
+       for the 1250/1800/MUX login and the GSX login (every time, never saved, masked if printed) and no DS1s. It only
+       reads the devices, but it does update the Curveball Tools' own cache file (sor_inventory.json in the Curveball
+       output folder, C:\Claude by default), even when the device cannot be reached (existing rows are marked
+       unverified, not deleted).
+     - The tools in the right-click menu (and the grayed-out list) are now in alphabetical order by name.
+     - Clear on the Tool output tab now also forgets the last report, so Open report grays out instead of reopening the
+       previous run. (The report file itself is not deleted.) Clear during a run only empties the text.
+     - Files changed: curveball.py, netops_pool_gui.py, settings.py (version).
+
+2.1 (Curveball Tools) - two more Curveball tools can be started from the window: DS1 PMs and Autotester.
+     - DS1 PMs: pulls physical status, alarms and PMs for the DS1s you name on a 1250. Autotester: traces each DS1
+       end to end (1250 > 1800 > MUX > GSX) and pulls PMs at every hop. Both are read-only, as in the Curveball tools.
+     - The run window now also asks for the DS1s, typed the same way as in the Curveball tools: comma-separated (an &
+       also works), format tsX/Y, for example ts1/21, ts3/6. DS1 PMs takes slots ts1, ts3, ts6 and ts8 and channels
+       1-28. The Autotester also takes a card on its own (ts1 = all 28 DS1s on it). A line under the box shows how many
+       DS1s will be checked, or what is wrong with the entry.
+     - The Autotester also asks for the GSX login (username and password), on top of the 1250/1800/MUX login. You are
+       asked every time; both logins go to the tool through a pipe and are never saved, logged or put on a command line,
+       and both are masked if a tool ever prints them.
+     - Nothing is posted to JIRA or Slack (the Autotester's Slack webhook is left empty and nothing is saved into the
+       Curveball Tools settings). The window offers an Open report button instead.
+     - The Autotester's GSX step needs plink (PuTTY) on the PC and the Curveball Tools' own NetBox settings; without
+       plink it skips that step and says so in the output.
+     - Files changed: curveball.py, curveball_login.py, netops_pool_gui.py, settings.py (version).
+
+2.0 (Curveball Tools) - the first version 2 release. Version 1.23 was the last 1.x release and is kept separately
+     (releases\v1), so going back is just a matter of using that copy; a revert pack is provided for an in-place
+     update. Everything from 1.x is unchanged; version 2 adds one thing:
+     Curveball Tools from the window. Right-click a Curveball device (an NPT-1250) > Curveball Tools lists every tool in
+     your Curveball-Tools folder; five can be started from here for now: Site Sweep, NPT-1250 Discovery, Fiber
+     Utilization, OSPF/LDP & Fiber Levels, 1250 Health Check. The rest are listed grayed out (more later).
+     - You type the device login every time; it is passed to the tool through a pipe and never saved, logged or put
+       on a command line, and it is masked if a tool ever prints it. Nothing is posted to JIRA or Slack.
+     - The device's loopback IP is used as the 1250 IP. A device that is not a Curveball NPT-1250 (BWUS/BWI, a CES
+       NPT-1800, no IP) gets the menu grayed out with the reason.
+     - The tool runs in its own Python process and prints into a new "Tool output" tab, with Stop and Open report.
+       One tool at a time; closing the window stops it.
+     - The Curveball-Tools folder is only read: tools are found by reading their TOOL_INFO, and no files (not even
+       .pyc) are written into it.
+     - View > Curveball Tools status shows the folder, version (read from app.py), Python and the paramiko / requests
+       versions (paramiko must be below 5). Check_Setup.bat reports the same.
+     - New config.json settings: curveball_tools_dir, curveball_python. New files: curveball.py, curveball_runner.py,
+       curveball_login.py (copy them into the app folder).
+
+1.31 Network addresses on the circuits. For each Curveball interface that has a Circuit ID, Sync device info from NetBox now
+     also reads the IP address(es) assigned to that interface (with the mask, as NetBox shows it). Details and Copy site
+     info list one line per interface, each kept separate:
+         ge-ts2/1: Zayo: ETYX/384110//ZYO: 10.111.133.4/31
+         ge-ts5/1: Zayo: ETYX/383981//ZYO: 10.111.132.4/31
+     An interface with no IP shows just "interface: Circuit ID"; several IPs are joined with commas. Filter devices finds
+     the addresses too. Run a sync to load them (a cache from 1.28-1.30 shows circuits without addresses until then). If
+     only the IP lookup fails, the circuits still load and the sync status says so.
+     Files changed: netbox_sync.py, netops_pool_gui.py, settings.py (version).
+
+1.30 Regex removed, nothing is case sensitive. The Regex tick box, the Examples drop-down, the Regex help button and the
+     regex explanation line are gone: "Line to audit" is always plain text (every character, including . ^ ( * , is just
+     itself), and the box now has the note "Input is not Case sensitive". Searching, the config viewer's Find, the
+     device filter and sorting were already case-insensitive and still are.
+     The audit now always runs in the window's own background thread (the separate audit process was only needed to stop
+     a runaway regex). The config.json setting display_set_marker (the line that starts the display-set half of a config)
+     is a setting, not part of the search, and still works.
+     File REMOVED: app\regex_help.py (delete it from your app folder if you update in place).
+     Files changed: audit_core.py, check_setup.py, config_viewer.py, messages.py, netops_pool_gui.py, parse.py,
+     settings.py (version), workers.py.
+
+1.29 Filter devices now searches everything the Details tab shows for a Curveball device, not just hostname, IP, model and
+     serial: the NetBox site, site type, site group, physical address, each circuit ID and its interface. For example
+     typing M2/KRGN/821306//SC (any capitalization, or part of it) shows the device that circuit is on. It needs a
+     NetBox sync to have loaded the site and circuit info (Sync device info from NetBox).
+     Files changed: netops_pool_gui.py, settings.py (version).
+
+1.28 Circuit IDs. Sync device info from NetBox now also reads, for each Curveball device, the interfaces that have a
+     Description in NetBox (the Circuit ID, for example ge-ts2/1: Zayo: ETYX/384110//ZYO). Select a Curveball device and
+     the Details tab lists them under "Circuit IDs"; Copy site info now copies the site, type and address followed by one
+     "interface: description" line per circuit. Interfaces with no description are skipped.
+     - The devices are found in NetBox by hostname (any capitalization), then their interfaces are read by device
+       (read-only, same token rules as before). If this NetBox does not know the description filter, all interfaces are
+       read and the empty ones dropped here.
+     - Run a sync once to load them; the last known circuit IDs are kept if a later sync does not get them.
+     Files changed: audit_core.py, netbox_sync.py, netops_pool_gui.py, workers.py, settings.py (version).
+
+1.27 Site type: a Curveball site whose NetBox group is named for a city now gets its type from it: JFK or ATL =
+     East-Single, DFW or LAX = West-Single. A group that spells out East/West and Single/Dual (e.g. "Curveball East-Dual")
+     still wins.
+     Files changed: audit_core.py, settings.py (version).
+
+1.26 The Details box at the bottom now has a scroll bar and shows 6 lines instead of 4, so long details (for example the
+     Curveball site info) no longer need a click-and-drag to read. The Ping log already had one.
+     Files changed: netops_pool_gui.py, settings.py (version).
+
+1.25 Curveball site info. Select a Curveball device and the Details tab shows its NetBox site: the site type (East-Single,
+     East-Dual, West-Single or West-Dual, read from the NetBox site group, e.g. "Curveball East-Dual") and the physical
+     address. The Copy site info button copies "Site / Type / Address" for pasting.
+     - The site is the hostname without the 3-digit LATA (MDLDTXMU542 -> MDLDTXMU; CHCGILWB358-B -> CHCGILWB).
+     - It comes from Sync device info from NetBox, which now also asks NetBox about the Curveball sites (one request
+       per batch of site names; read-only, same token rules as before). Run a sync once to load them; the last known
+       sites are kept if a later sync does not get them. Until then the Details tab says to run the sync.
+     - Curveball devices themselves are still never changed by NetBox.
+     Files changed: audit_core.py, netbox_sync.py, netops_pool_gui.py, workers.py, settings.py (version).
+
+1.24 Matched tab: sorting by the Line column now orders devices by how many lines matched (fewest first on the first
+     click, most first on the second). Before, it sorted by the text of the first matched line, which is the same on
+     every device when you search one line, so the list ended up in hostname order. Devices with the same number of
+     lines are still in hostname order.
+     Files changed: netops_pool_gui.py, settings.py (version).
+
+1.23 US spelling throughout (color, gray, maximized, canceled, honor, behavior ...) in the window, the guide, these notes
+     and the code. The View menu item is now "Color rows by status". (A window layout saved by 1.21 / 1.22 will
+     show the color setting back at its default, on, once.)
+     CODEOWNERS files (any folder, any capitalization) are no longer listed as devices: they are treated like README.md and
+     the other repo housekeeping files, so they are not audited, listed or counted.
+
+1.22 Bug fixes (found in a check of 1.21).
+     - Speed: the patterns that read hostname, loopback, model and serial could take minutes on a config with a very
+       long run of blank lines (the time grew with the square of the run). They are now instant. Normal configs were
+       not affected.
+     - Remembered settings: a hand-edited or damaged ui_prefs.json can no longer stop the tool starting (bad values
+       are ignored one at a time). If the app folder is read-only, the window layout and theme now fall back to the
+       copy kept in your user profile instead of being forgotten.
+     - First scan after updating re-reads the configs once, as the patterns changed.
+
+1.21 Status colors, window layout memory, tidier toolbar, Cisco serial, VM lookup tweak.
+     - Row colors: red = no IP address anywhere, amber = NetBox does not know the device (only after a NetBox
+       sync; never for Curveball), gray = skipped files; Empty / unreadable files are red. Click a row to see why
+       in the Details tab. View > Color rows by status turns it off.
+     - The window remembers its size, position, maximized state, column widths, sorting, Site group, selected tab and
+       the color setting (saved when you close it, in ui_prefs.json next to the theme choice). The filter text is
+       not remembered. View > Reset window layout puts everything back.
+     - Toolbar: buttons are grouped (Run | Refresh and NetBox | Export | Ping) with a View menu (colors, Dark mode,
+       reset layout) on the right. Export is grayed out until an audit has run, Ping selected until a device with an
+       IP is highlighted, Cancel / Stop only while there is something to stop. Hover over a button to see why.
+     - Serial number and model are also read from the config when it has a Cisco "license udi pid <model> sn <serial>"
+       line (NetBox's serial wins if it has one; a stack shows each member's serial).
+     - NetBox VM lookup: a device is only asked about in the Virtual Machines list when none of its names matched
+       (before, the unmatched half of a matched device was asked about too).
+     New files: layout.py, tooltip.py (copy them into the app folder; Check_Setup lists them).
+
+1.20 Bug fix (IP fallback): a NetBox device that was already matched by name could also be handed to a second
+     config that merely had the same loopback address, copying its model/serial/role onto the wrong device. Name
+     matches now claim their NetBox device first; the IP fallback only uses devices nobody matched by name.
+
+1.19 NetBox virtual machines. Some devices (e.g. FW-01-019014-FR7-EQX, a firewall) are Virtual Machines in NetBox,
+     which live in a different list from Devices, so the sync never saw them. The sync now asks the Virtual Machines
+     list about the names the Devices list did not know (about 1 extra request per 100 unmatched names; nothing
+     extra if every name matched). It fills in the Primary IPv4, the role (so Device Type works) and the serial
+     number if NetBox has one. VMs have no device model in NetBox, so the model still comes from the config.
+     If the VM list errors, the sync still finishes with the device results and the status bar says why. The
+     status bar shows "VM lookup found X virtual machines". Run "Sync device info from NetBox" again to pick it up.
+
+1.18 NetBox match by IP as a fallback. Devices are still matched by name first (file name, then hostname). If NetBox
+     does not know either name (e.g. config FRA1-MGMTR-01 vs NetBox "mgmtr01.fra1"), the sync now looks up the
+     config's loopback address and accepts a NetBox device only when that address is its Primary IPv4 and no other
+     device has it. Works only where the config loopback and NetBox's primary IP are the same address. Curveball
+     is still never overridden. The status bar shows "IP fallback found X of Y" and the NetBox note says how many
+     devices were matched by IP. Run "Sync device info from NetBox" again to pick it up. Details are in audit_gui.log.
+
+1.17 Device Type: Curveball NPT-1250 / NPT-1800 now show "Router" (they used to show "Transport"). Types are
+     now just Router, Switch, Firewall or Unknown.
+
+1.16 New "Device Type" column (Router / Switch / Firewall) between Loopback IP and Model on the Devices,
+     Matched and Missing tabs, in the bottom details panel, in the Excel export, and searchable in the filter box.
+     NetBox's device role is used first; the model is the backup (and a disagreement shows as e.g. "Router (model
+     suggests Switch)"). No role and no known model = "Unknown". Curveball NPT models show "Router". Run "Sync
+     device info from NetBox" once to fill in roles. Extra role names: config.json "device_role_map".
+
+1.15 The display-set half now starts at the "#set version ..." comment line (line 3442 in PHNXAZMA666), not one line
+     later; Compare uses exactly the same split as the config viewer (tests cover both on a file shaped like it).
+
+1.14 Configs that hold the same config twice (bracketed Juniper style, then "display set" lines): the config viewer and
+     Compare now show only the Juniper half, with a "Show display-set style" tick box for the other half. Line numbers
+     are always the real file line numbers. The audit still searches the whole file. The split is found automatically
+     (the first run of 3+ lines starting "set " after bracketed config); config.json "display_set_marker" (a regex for
+     the line that starts the display-set half) overrides it. New file: none (parse.py, config_viewer.py,
+     compare_core.py, compare_view.py, settings.py changed).
+
+1.13 Light / dark choice is sturdier: saved when you click the box (as before) AND again when the window closes,
+     kept in two places (the tool's folder and your user profile, so a newly extracted version still remembers it),
+     and the status bar says so if neither could be written.
+
+1.12 NetBox sync visibility: the status bar shows a running clock and what it is waiting for (request N of M), the
+     button turns into "Cancel NetBox sync" while it runs (before, a stuck sync could not be stopped), and every
+     request's time is written to app\audit_gui.log so a slow NetBox shows which request was slow.
+
+1.11 Serial number from NetBox: new Serial column on the Devices, Matched and Missing tabs and in the Excel export,
+     and the Filter devices box searches it. BWUS / BWI only (Curveball stays blank, like the other NetBox values).
+     Run "Sync device info from NetBox" once to fill it in (an older NetBox cache has no serials).
+
+1.10 Compare: the list of differences has a left/right scroll bar along the bottom, and shows more of each line.
+
+1.9  Bug / efficiency pass.
+     - Compare is now fast on big configs (it used to take ~15 s for 4,000 lines and minutes for 8,000; now well under a second)
+     - NetBox name sync sends shorter requests (works behind proxies with a 4 KB URL limit) and falls back safely on a 414
+     - Compare menu re-checks the start device's site group at compare time
+     - Regex help list follows dark mode
+     - Check_Setup now reports any missing program file (catches a partly copied update)
+
+1.8  Keyboard: in the config viewer's Find and in Compare, Down / Right = next, Up / Left = previous (in the Find
+     box Left / Right still move the text cursor). Config viewer gets a Previous button. The arrow keys no longer
+     scroll those panes (use the mouse wheel / PgUp / PgDn).
+
+1.7  Compare now marks only lines that exist in one config but not the other ("Only in A" red, "Only in B" green).
+     Lines present on both sides but worded differently are lined up but no longer colored or counted.
+     Devices from different site groups (Curveball / BWUS / BWI) can no longer be compared.
+
+1.6  Compare window: A and B are always shown side by side at equal width (B was being squeezed out), the
+     difference list sits in a resizable panel on the right (drag the divider), and 'Ignore whitespace and each
+     device's own hostname / loopback' is now ticked by default.
+
+1.5  Fix: the compare window froze when pressing Next or clicking in the difference list (a select/jump loop).
+     Also: Ctrl+Down / Ctrl+Right = next difference, Ctrl+Up / Ctrl+Left = previous, Esc closes the window,
+     the difference list is wider so all its columns show, and the window opens sized to fit the screen.
+
+1.4  Compare two devices: right-click a device > Start compare from this device, then right-click another >
+     Compare with. Side-by-side configs that scroll together, differences colored (changed / only in A / only in B)
+     with the changed characters marked, Next / Previous (F3 / Shift+F3), a clickable list of differences, a
+     position strip beside the scrollbar, and an 'ignore whitespace and each device's own hostname / loopback' box.
+     New files: compare_core.py, compare_view.py
+
+1.3  Regex help: plain-English example drop-down with an explanation under the search box, a Regex help
+     window (examples with piece-by-piece meaning, cheat sheet, pattern tester). New file: regex_help.py
+
+1.2  (first numbered release; the version shows in the window title and in Check_Setup)
+     - Audit device configs, Excel export, config viewer, dark mode, ping tool, NetBox device-info sync
+     - NetBox sync asks only about the devices in the repo (falls back to all devices if needed)
+     - One running copy per folder / repo clone (second launch gets a message)
+     - Clearing "Line to audit" returns to the plain device list
+     - Setup guide: pre-start checklist, simpler taskbar-pin steps

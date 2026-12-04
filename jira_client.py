@@ -176,11 +176,19 @@ def adf_to_text(node):
     t = node.get("type")
     if t == "text":
         return node.get("text", "") or ""
+    attrs = node.get("attrs") or {}
+    if t == "mention":
+        return attrs.get("text", "") or ""
+    if t in ("inlineCard", "blockCard"):
+        return attrs.get("url", "") or ""
     parts = [adf_to_text(c) for c in (node.get("content") or [])]
     txt = "".join(parts)
+    # Block-level nodes end a line. Table cells too -- without that, adjacent
+    # cells ran together ("TTN-0010438305CUSTOMER", seen live 2026-12-04).
     if t in ("paragraph", "heading", "listItem", "blockquote", "codeBlock",
-             "tableRow", "rule"):
-        txt += "\n"
+             "tableRow", "tableCell", "tableHeader", "rule", "panel"):
+        if not txt.endswith("\n"):
+            txt += "\n"
     elif t == "hardBreak":
         txt += "\n"
     return txt

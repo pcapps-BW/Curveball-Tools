@@ -66,7 +66,7 @@ app = Flask(__name__)
 
 # Shown next to the "Built by P. Capps" watermark on every page.
 # Bump this with each release (keep in sync with CHANGELOG.md).
-APP_VERSION = "v2.78"
+APP_VERSION = "v2.79"
 
 
 @app.context_processor
@@ -355,8 +355,15 @@ def _run_job(job_id, run_callable):
             with JOBS_LOCK:
                 report_text = "\n".join(JOBS[job_id].get("log", []))
         elif out_path and os.path.exists(out_path):
-            with open(out_path, "r", errors="ignore") as f:
-                report_text = f.read()
+            # Read as utf-8 first: the Windows default (cp1252) turned curly
+            # quotes from JIRA notes into mojibake in the report panel. Older
+            # tools write in the platform default, so fall back to that.
+            try:
+                with open(out_path, "r", encoding="utf-8") as f:
+                    report_text = f.read()
+            except UnicodeDecodeError:
+                with open(out_path, "r", errors="ignore") as f:
+                    report_text = f.read()
         elif not out_path:
             report_text = ("(Finished without producing a report file -- "
                             "check your inputs, or the server console for details.)")

@@ -98,8 +98,8 @@ _PHONE_RE = re.compile(r'(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)')
 _EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 _TKT_SPECIFIC = [
     re.compile(r'##\s*([A-Za-z]{1,6}-\d{4,})\s*##'),
-    re.compile(r'\b(TTN-\d{6,})\b', re.IGNORECASE),
-    re.compile(r'\b((?:INC|CHG|RITM|CS)\d{5,})\b', re.IGNORECASE),
+    re.compile(r'\b(TTN-\d{6,})', re.IGNORECASE),
+    re.compile(r'\b((?:INC|CHG|RITM|CS)\d{5,})', re.IGNORECASE),
 ]
 # "<keyword> ... <token with 4+ digits>" within a short distance.
 _TKT_KEYWORD = re.compile(
@@ -168,10 +168,25 @@ def find_shipments(description, comments):
 
 
 _CLI_NOISE = re.compile(r'^\S+@\S+[>#]|^CMD:|^RP/\d', re.IGNORECASE)
+# Automated tool posts (Autotester / OSPF-LDP / SEARN itself) -- activity, but
+# not something a person did, so they are kept out of "Done so far".
+_TOOL_POST = re.compile(r'^\[ (?:OK|!!|--) \]|run \d{4}-\d{2}-\d{2} \d{2}:\d{2}|'
+                        r'full report attached|^SEARN digest', re.IGNORECASE)
 _NAME_STOP = {"email", "ticket", "bridge", "colo", "meet", "repair", "support",
               "request", "fix", "info", "called", "dispatch", "scheduled",
               "team", "thread", "side", "has", "is", "tech", "technician",
-              "ncc", "rma", "status", "case", "the", "and", "with", "for"}
+              "ncc", "rma", "status", "case", "the", "and", "with", "for",
+              "customer", "circuit", "data", "showing", "facing", "escalation",
+              "manager", "impact", "degraded", "degradedcase", "impaired",
+              "service", "restored", "initial", "down", "time", "date", "cause",
+              "outage", "trouble", "incoming", "from", "location", "card", "boss",
+              "network", "operations", "center", "noc", "level", "tier", "change",
+              "order", "carrier", "relations", "mgmt", "site", "vsg", "etyx",
+              "clec", "llc", "zns", "bandwidth", "handoff", "port", "panel",
+              "update", "updated", "closed", "open", "pending", "testing", "test"}
+
+# Ticket-number prefixes that belong to one party no matter where they appear.
+_TKT_OWNER = [("TTN-", "Zayo"), ("RE-", "Telamon")]
 
 
 # ── date / text helpers ─────────────────────────────────────────────────────────
@@ -211,10 +226,14 @@ def _days_since(s):
 
 
 def _first_line(text, limit=140, skip_noise=False):
-    for ln in (text or "").splitlines():
-        ln = ln.strip()
-        if not ln or (skip_noise and _CLI_NOISE.search(ln)):
+    """First meaningful line of a note. A bare label line ("Current status:")
+    says nothing on its own, so the line after it is joined on."""
+    rows = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for i, ln in enumerate(rows):
+        if skip_noise and (_CLI_NOISE.search(ln) or _TOOL_POST.search(ln)):
             continue
+        if ln.endswith(":") and len(ln) <= 40 and i + 1 < len(rows):
+            ln = "{} {}".format(ln, rows[i + 1])
         return ln[:limit] + ("..." if len(ln) > limit else "")
     return ""
 
@@ -246,8 +265,20 @@ def parse_title(summary):
     if len(parts) >= 3 and re.match(r'^\*?L?\d{3}', parts[0]):
         out["lata"], out["location"] = parts[0].lstrip("*"), parts[1]
         if len(parts) >= 4:
-            out["issue"]  = " | ".join(parts[2:-1])
+            tags = parts[2:-1]
             out["status"] = parts[-1]
+            only_tags = all(
+                re.match(r'^(ATL|JFK|DFW|LAX)$', t, re.IGNORECASE)
+                or (_parties_in(t) and len(t.split()) <= 2)
+                or t.upper() in ("TDM", "FIBER", "PEERLESS")
+                for t in tags)
+            if only_tags:
+                # "L340 | Detroit, MI | JFK | Chronic UNI Escalation, ..." --
+                # JFK is the homing tag; the problem is the first status clause.
+                first = re.split(r',\s+|\.\s+', re.sub(r'\s*@.*$', '', parts[-1]))[0]
+                out["issue"] = "{}  [{}]".format(first, " | ".join(tags))
+            else:
+                out["issue"] = " | ".join(tags)
         else:
             out["issue"] = parts[2]
     return out
@@ -299,7 +330,10 @@ def _tickets_in(line):
         if _OWN_JIRA.match(tok) or _TIMEISH.match(tok):
             continue
         _add(out, tok.upper())
-    return out
+    # "TTN-0010438305CUSTOMER" is a known id with text glued on -- drop it when
+    # the clean id was found.
+    return [t for t in out
+            if not any(t != o and t.startswith(o) for o in out)]
 
 
 def _contacts_in(line, party_pat):
@@ -368,22 +402,42 @@ def collect_referrals(description, comments):
             targets = lp or ([current] if current else [])
 
             for team, tpat in _INTERNAL:
-                # "manager/management" next to a vendor name is usually THEIR
-                # management; "Mr./Ms. <name>" is ours either way.
-                if re.search(tpat, ln, re.IGNORECASE) and not (
-                        team == "Management" and lp
-                        and not re.search(r'\bm[rs]\.\s', ln, re.IGNORECASE)):
-                    internal[team] = _mmddyy(when) if when else "desc"
+                if not re.search(tpat, ln, re.IGNORECASE):
+                    continue
+                # "Cisco TAC" / "Carrier Relations management" are THEIRS, not
+                # ours; "Mr./Ms. <name>" is ours either way.
+                if team in ("Management", "TAC") and lp and not (
+                        team == "Management"
+                        and re.search(r'\bm[rs]\.\s', ln, re.IGNORECASE)):
+                    continue
+                internal[team] = _mmddyy(when) if when else "desc"
 
             tickets = _tickets_in(ln)
-            phones  = [m.group(0).strip() for m in _PHONE_RE.finditer(ln)]
-            emails  = [m.group(0).rstrip('.') for m in _EMAIL_RE.finditer(ln)]
+            phones  = []
+            for m in _PHONE_RE.finditer(ln):
+                ph = m.group(0).strip()
+                if ph.startswith("(") and ")" not in ph:
+                    ph = ph[1:]
+                phones.append(ph)
+            # Real addresses only (a CLI prompt like pcapps@ces01.jfk1 is not
+            # one), and not our own -- a vendor card lists THEIR contacts.
+            emails  = [e for e in (m.group(0).rstrip('.') for m in _EMAIL_RE.finditer(ln))
+                       if re.search(r'\.[A-Za-z]{2,}$', e)
+                       and not e.lower().endswith("@bandwidth.com")]
             threads = []
             m = _THREAD_LABEL.search(ln)
             if m:
-                threads.append(m.group(1).strip(' “”"*'))
+                threads.append(m.group(1).strip(' \u201c\u201d"*'))
             elif "email" in (ln + " " + prev).lower() or "thread" in (ln + " " + prev).lower():
-                threads += [q.group(1).strip() for q in _QUOTED.finditer(ln)]
+                # a quoted SUBJECT, not any quoted sentence: subjects carry
+                # " | " or " - " separators.
+                threads += [q.group(1).strip() for q in _QUOTED.finditer(ln)
+                            if " | " in q.group(1) or " - " in q.group(1)]
+            # normalise: strip Re:/Fwd:/[External]; a 200+ char "subject" is a
+            # pasted body, not a subject.
+            threads = [re.sub(r'^(?:\s*(?:re|fw|fwd)\s*:\s*|\s*\[external\]\s*)+', '',
+                              t, flags=re.IGNORECASE).strip() for t in threads]
+            threads = [t for t in threads if 8 <= len(t) <= 200]
 
             for t in threads:
                 tp = _parties_in(t) or targets
@@ -392,6 +446,12 @@ def collect_referrals(description, comments):
                         _add(rec(p)["threads"], t)
                 else:
                     _add(loose["threads"], t)
+
+            owned = [(t, o) for t in tickets for pre, o in _TKT_OWNER
+                     if t.startswith(pre)]
+            for t, o in owned:
+                _add(rec(o)["tickets"], t)
+            tickets = [t for t in tickets if t not in [x for x, _ in owned]]
 
             if targets:
                 for p in targets:
@@ -412,7 +472,10 @@ def collect_referrals(description, comments):
                     if lvl or to or re.search(r'escalat', ln, re.IGNORECASE):
                         what = (lvl.group(1) if lvl else
                                 ("to " + to.group(1).strip()) if to else "escalated")
-                        r["esc"] = (what, _mmddyy(when) if when else "desc")
+                        # a later bare mention ("Escalation request ...") must
+                        # not overwrite a specific level already captured.
+                        if what != "escalated" or not r["esc"] or r["esc"][0] == "escalated":
+                            r["esc"] = (what, _mmddyy(when) if when else "desc")
             else:
                 for t in tickets:
                     _add(loose["tickets"], t)
@@ -505,13 +568,14 @@ def build_searn(issue, comments):
     stale = (not is_done and age is not None and age >= 3)
     lines.append("    Ticket: {} [{}]{}".format(
         status, cat, "  -- no update in {}d".format(age) if stale else ""))
-    esc_rows = [(n, r) for n, r in parties.items() if r["esc"] or r["tickets"]]
+    esc_rows = [(n, r) for n, r in parties.items()
+                if r["tickets"] or (r["esc"] and n not in _GENERIC)]
     if esc_rows:
         for n, r in esc_rows:
             lvl = ("{} ({})".format(r["esc"][0], r["esc"][1]) if r["esc"]
                    else "no escalation noted")
-            lines.append("    {:<13} {:<22} {}".format(
-                n, ", ".join(r["tickets"]) or "(no tkt# in notes)", lvl))
+            lines += _wrap("    {:<13} ".format(n), "{}  --  {}".format(
+                ", ".join(r["tickets"]) or "(no tkt# in notes)", lvl))
     else:
         lines.append("    No external ticket or escalation noted in the ticket.")
     if internal:
@@ -539,7 +603,7 @@ def build_searn(issue, comments):
             lines += _wrap("    {}  {:<18}  ".format(
                 _mmddyy(c.get("created", "")),
                 (c.get("author", "?") or "?")[:18]),
-                _first_line(c.get("body", ""), 2000))
+                _first_line(c.get("body", ""), 2000) or "(no text -- attachment only)")
     else:
         lines.append("    (no comments)")
     lines.append("")
@@ -549,17 +613,28 @@ def build_searn(issue, comments):
     if parties:
         order = sorted(parties.items(),
                        key=lambda kv: (kv[1]["last"] or ""), reverse=True)
+        bare = []
         for n, r in order:
-            lines.append("    {}  (last mentioned {})".format(
-                n, _mmddyy(r["last"]) if r["last"] else "description only"))
             dflt = _PARTY_DEFAULTS.get(n, {})
-            contact = ", ".join(r["contacts"] + ([dflt["contact"]] if dflt.get("contact") else []))
-            lines.append("        Contact : {}".format(contact or "-"))
-            lines.append("        Phone   : {}".format(
-                ", ".join(r["phones"]) or dflt.get("phone") or "-"))
-            lines.append("        Email   : {}".format(", ".join(r["emails"]) or "-"))
-            lines.append("        Ticket# : {}".format(", ".join(r["tickets"]) or "-"))
-            lines += _wrap("        Thread  : ", " || ".join(r["threads"]) or "-")
+            rows = [
+                ("Contact", ", ".join(r["contacts"]
+                                      + ([dflt["contact"]] if dflt.get("contact") else []))),
+                ("Phone",   ", ".join(r["phones"]) or dflt.get("phone", "")),
+                ("Email",   ", ".join(r["emails"])),
+                ("Ticket#", ", ".join(r["tickets"])),
+                ("Thread",  " || ".join(r["threads"])),
+            ]
+            rows = [(k, v) for k, v in rows if v]
+            last = _mmddyy(r["last"]) if r["last"] else "description only"
+            if not rows:
+                bare.append("{} ({})".format(n, last))
+                continue
+            lines.append("    {}  (last mentioned {})".format(n, last))
+            for k, v in rows:
+                lines += _wrap("        {:<8}: ".format(k), v)
+        if bare:
+            lines.append("    Also mentioned (no contact details in the notes):")
+            lines += _wrap("        ", ", ".join(bare))
     else:
         lines.append("    None detected.")
     left = [("Ticket#", [t for t in loose["tickets"] if not _INTERNAL_REF.match(t)]),
@@ -758,6 +833,50 @@ def self_test(verbose=True):
     chk("Telamon ticket captured", p["Telamon"]["tickets"], ["RE-200000044"])
     chk("Ribbon case captured", p["Ribbon"]["tickets"], ["260112345"])
     chk("internal Management engaged", "Management" in internal, True)
+
+    # ---- clean-ups from the NOE-5397 live run (2026-12-04) ----
+    chk("bare label line pulls in the next line",
+        _first_line("Current status:\nZayo still investigating"),
+        "Current status: Zayo still investigating")
+    chk("tool posts are not 'done so far'",
+        _first_line("[ OK ] LDP 10.1.1.1:0 Operational -- up 22h\nreal note", skip_noise=True),
+        "real note")
+    t5 = parse_title("L340 | Detroit, MI | JFK | Chronic UNI Escalation, Multiple Fixes "
+                     "Deployed by Zayo, Monitoring @ 12/4 - 0905AM")
+    chk("hub tag is not 'what's broken'", t5["issue"], "Chronic UNI Escalation  [JFK]")
+    chk("glued ticket text dropped",
+        _tickets_in("Zayo ckt TTN-0010438305CUSTOMER tkt TTN-0010438305"), ["TTN-0010438305"])
+    p5, _, loose5 = collect_referrals("", [
+        {"created": "2026-11-25T10:00:00.000-0700", "author": "P",
+         "body": "ticket TTN-0010429412 updated\npcapps@ces01.jfk1> show ldp session\n"
+                 "cc noc@bandwidth.com and dalton.caffey@zayo.com (918-921-6153\n"
+                 "Peerless Facing Customer Circuit Data Showing errors\n"
+                 "Zayo NCC Escalation Manager 866.236.2824"}])
+    chk("TTN- belongs to Zayo wherever it appears", p5["Zayo"]["tickets"], ["TTN-0010429412"])
+    chk("nothing left unattributed", loose5["tickets"], [])
+    chk("vendor email kept, our own and CLI prompts dropped",
+        p5["Zayo"]["emails"], ["dalton.caffey@zayo.com"])
+    chk("unbalanced paren stripped from phone", "918-921-6153" in p5["Zayo"]["phones"], True)
+    chk("non-names are not contacts", p5.get("Peerless", {}).get("contacts", []), [])
+    b5 = "\n".join(build_searn(
+        {"key": "NOE-1", "fields": {"summary": "L340 | Detroit, MI | JFK | Monitoring",
+         "status": {"name": "In Progress", "statusCategory": {"name": "In Progress"}},
+         "assignee": {"displayName": "P"}, "priority": {"name": "Low"},
+         "updated": "2026-12-04T09:00:00.000-0700"}},
+        [{"created": "2026-11-25T10:00:00.000-0700", "author": "P",
+          "body": "Cisco and Telamon looped in. Zayo ticket TTN-0010429412."}]))
+    ref5 = b5.split("REFERRALS:")[1].split("NEXT ACTION:")[0]
+    chk("no blank '-' fields in referrals", ": -" in ref5, False)
+    chk("parties with no details collapse to one line",
+        "Also mentioned (no contact details" in ref5 and "Cisco" in ref5, True)
+    p6, int6, _ = collect_referrals("", [
+        {"created": "2026-11-25T10:00:00.000-0700", "author": "P",
+         "body": "Escalated Zayo ticket TTN-0010429412 to 2nd level.\n"
+                 "Thread: Escalation request - Zayo ckt TTN-0010438305\n"
+                 "Cisco TAC not needed."}])
+    chk("specific level survives a later bare 'escalation' mention",
+        p6["Zayo"]["esc"][0].lower(), "2nd level")
+    chk("a vendor's TAC is not our internal TAC", "TAC" in int6, False)
 
     # wrap, not truncate
     long_c = [{"author": "P", "created": "2026-12-01T09:00:00.000-0700",

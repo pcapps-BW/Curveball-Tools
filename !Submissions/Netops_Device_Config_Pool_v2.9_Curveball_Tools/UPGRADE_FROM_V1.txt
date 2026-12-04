@@ -1,0 +1,45 @@
+Moving from version 1.x to version 2.3 (Curveball Tools)
+
+Version 2.3 = version 1.31 + the Curveball Tools. Everything in 1.24-1.31 is in it; the Regex box is gone (since 1.30).
+Version 1 is no longer developed.
+
+WHAT YOU NEED FIRST (only for the Curveball Tools - the rest of the app works without them)
+  1. The Curveball-Tools folder, at Documents\GitHub\Curveball-Tools (or tell the app where it is: curveball_tools_dir in
+     app\config.json). The app only reads it; it never changes it.
+  2. Python packages for those tools. In the Curveball-Tools folder run:  python -m pip install -r requirements.txt
+     (paramiko must be 3.5 or newer but below 5; requests is needed too).
+  3. For the Autotester / SoR Collect GSX step: plink (PuTTY) installed on the PC. Without it that step is skipped and the
+     output says so.
+  4. VPN to the devices when you run a tool, as for Ping.
+  If Python for the tools is not the first "python" on your PATH, set curveball_python in app\config.json.
+
+OPTION A - side by side (safest, recommended)
+  1. Close the old tool. (Version 1 and 2 share the repo clone, which allows one copy at a time.)
+  2. Extract Netops_Device_Config_Pool_v2.3_Curveball_Tools.zip into its own NEW folder.
+  3. Keep your settings: copy app\config.json from the old folder into the new app folder (it works unchanged; add the
+     two curveball_ lines only if the defaults above do not fit - see config.example.json).
+  4. Optional: copy netbox_cache.json and device_cache.json from the old app folder into the new one, so you do not
+     have to sync/scan again. Window layout and dark mode (ui_prefs.json) carry over by themselves.
+  5. Double-click Check_Setup.bat in the new folder. Fix any FAIL line. The last lines report the Curveball Tools folder,
+     its version and its Python packages.
+  6. Start it with Launch_Netops_Pool.vbs. Re-pin the taskbar shortcut to the new folder if you use one.
+  7. Click Sync device info from NetBox once (it now also loads the Curveball site info and circuit IDs).
+  8. Right-click a Curveball device (an NPT-1250) > Curveball Tools. You type the login every time; it is never saved.
+  Your old version 1 folder is untouched, so going back is just opening it again.
+
+OPTION B - in place, from version 1.31 ONLY (Netops_Update_v1.31_to_v2.3.zip)
+  1. Close the tool. Keep a copy of your app folder, or keep Netops_Revert_v2.3_to_v1.31.zip handy.
+  2. Copy ALL files inside the pack's "app" folder into your app folder, replacing the ones there. Three are NEW
+     (curveball.py, curveball_login.py, curveball_runner.py): the tool will not start without them.
+  3. Copy CHANGELOG.txt, UPGRADE_FROM_V1.txt and the Setup Guide next to your launcher.
+  4. Do steps 5-8 of Option A.
+  From 1.30 or older: do NOT use the pack. Use Option A (or update to 1.31 first). If you do move in place from an older
+  1.x, also delete app\regex_help.py.
+
+GOING BACK
+  Option A: just use the old folder. Option B: Netops_Revert_v2.3_to_v1.31.zip (copy its app files over yours and delete
+  the three curveball_*.py files; instructions inside).
+
+WHAT HAS NOT BEEN TRIED YET
+  DS1 PMs, Autotester and SoR Collect have not been run against a real device yet. Try them on one device before you rely
+  on them. Everything from version 1.31 works exactly as it did in version 1.
