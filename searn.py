@@ -515,8 +515,9 @@ def build_searn(issue, comments):
     else:
         lines.append("    No external ticket or escalation noted in the ticket.")
     if internal:
-        lines.append("    Internal teams engaged: {}".format(
-            ", ".join("{} ({})".format(t, d) for t, d in internal.items())))
+        lines.append("    Internal teams engaged:")
+        for t, d in internal.items():
+            lines.append("      {:<18} (noted {})".format(t, d))
     else:
         lines.append("    Internal teams engaged: none noted")
     if shipments:

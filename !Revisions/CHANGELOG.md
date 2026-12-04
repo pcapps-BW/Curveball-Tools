@@ -15,6 +15,15 @@ that's bitten this project before.
 
 ---
 
+## v2.78 — 2026-12-04
+
+### SEARN: "Internal teams engaged" listed one per line
+
+Under ESCALATION, internal teams were on the same line as the label. They now
+sit on their own indented lines beneath it, matching the Shipping block.
+
+---
+
 ## v2.77 — 2026-12-04
 
 ### SEARN: JIRA comment is the one-line intro only
