@@ -34,6 +34,17 @@
       JIRA email to digest theirs.</div>
 
     <div class="checkbox-row">
+      <input type="checkbox" id="addJira" name="add_jira">
+      <label for="addJira">Post results to JIRA</label>
+    </div>
+    <div id="jiraTicketWrap" style="display:none;">
+      <label for="jira_ticket">JIRA ticket to post to (NOE-XXXX)</label>
+      <input type="text" id="jira_ticket" name="jira_ticket" placeholder="blank = the ticket being digested">
+      <div class="hint" style="margin-left:0;">One-ticket mode: leave blank to post on that same ticket.
+        Assigned modes: a ticket is required.</div>
+    </div>
+
+    <div class="checkbox-row">
       <input type="checkbox" id="openWhenDone" name="open_when_done">
       <label for="openWhenDone">Open report when done</label>
     </div>
@@ -51,5 +62,6 @@
 <script src="{{ url_for('static', filename='job.js') }}"></script>
 <script>
   initJobForm('runForm');
+  initJiraToggle('addJira', 'jiraTicketWrap');
 </script>
 {% endblock %}

@@ -15,6 +15,26 @@ that's bitten this project before.
 
 ---
 
+## v2.75 — 2026-12-04
+
+### SEARN: post the digest to JIRA (same as the Autotester)
+
+SEARN now has the Autotester's "Post results to JIRA" checkbox and ticket field,
+alongside "Open report when done".
+
+- Posts through the existing `jira_client.post_report`: the **SUMMARY and NEXT
+  ACTION sections are visible** on the ticket, the full five-section digest is in
+  a collapsed panel, and the .txt is attached.
+- **One-ticket mode:** leave the target blank to post on the ticket being
+  digested, or name a different ticket. **Assigned modes:** a target ticket is
+  required; the visible part is one line per ticket (key + title).
+- CLI `collect_inputs` asks the same question.
+
+The post itself has not been exercised live from SEARN yet; `post_report` is the
+same path OSPF/LDP & Fiber, Discovery and DS1 PMs already use.
+
+---
+
 ## v2.74 — 2026-12-04
 
 ### SEARN: word wrap, shipping/tracking, Ribbon portal contact

@@ -66,7 +66,7 @@ app = Flask(__name__)
 
 # Shown next to the "Built by P. Capps" watermark on every page.
 # Bump this with each release (keep in sync with CHANGELOG.md).
-APP_VERSION = "v2.74"
+APP_VERSION = "v2.75"
 
 
 @app.context_processor
@@ -1036,10 +1036,24 @@ def api_searn_run():
     ticket = (f.get("ticket") or "").strip().upper()
     if mode == "ticket" and not searn.jira_client.valid_ticket(ticket):
         return jsonify(error="Enter a valid ticket key (e.g. NOE-5339)."), 400
+    # Post-to-JIRA: same checkbox as the Autotester. In one-ticket mode a blank
+    # target means "post it on the ticket being digested".
+    jira_ticket = None
+    if f.get("add_jira") == "on":
+        raw = (f.get("jira_ticket") or "").strip().upper()
+        if not raw and mode == "ticket":
+            raw = ticket
+        if not raw:
+            return jsonify(error="'Post to JIRA' is checked -- enter a ticket "
+                                 "(NOE-XXXX) to post the queue digest to."), 400
+        if not valid_ticket(raw):
+            return jsonify(error="JIRA ticket must look like NOE-1234."), 400
+        jira_ticket = raw
     params = {
         "mode":           mode,
         "ticket":         ticket,
         "assignee":       (f.get("assignee") or "").strip(),
+        "jira_ticket":    jira_ticket,
         "open_when_done": f.get("open_when_done") == "on",
     }
     # One ticket is quick; an assignee queue can be dozens of tickets, each with

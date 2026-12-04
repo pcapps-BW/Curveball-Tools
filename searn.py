@@ -590,6 +590,21 @@ def build_searn(issue, comments):
     return lines
 
 
+def visible_summary(block_lines):
+    """The part of one ticket's digest that is posted VISIBLE on a JIRA ticket:
+    the SUMMARY and NEXT ACTION sections. The full digest goes in the collapsed
+    panel and the attached .txt."""
+    out, keep = [], False
+    for ln in block_lines:
+        if ln.startswith("  SUMMARY:") or ln.startswith("  NEXT ACTION:"):
+            keep = True
+        elif ln.startswith("  ESCALATION:"):
+            keep = False
+        if keep:
+            out.append(ln)
+    return "\n".join(l for l in out).strip("\n")
+
+
 # ── JQL for the assignee modes ──────────────────────────────────────────────────
 
 def _assignee_clause(assignee):
@@ -625,9 +640,13 @@ def collect_inputs(session=None):
         ticket = input("Ticket (NOE-XXXX): ").strip().upper()
     else:
         assignee = input("Assignee email (blank = me): ").strip()
+    jira_ticket = ""
+    if input("Add to JIRA? (y/n) [n]: ").strip().lower() in ("y", "yes"):
+        jira_ticket = input("JIRA number (blank = {}): ".format(ticket or "required")
+                            ).strip().upper() or ticket
     open_when_done = input("Open report when done? (y/n): ").strip().lower() == "y"
     return {"mode": mode, "ticket": ticket, "assignee": assignee,
-            "open_when_done": open_when_done}
+            "jira_ticket": jira_ticket, "open_when_done": open_when_done}
 
 
 def run(params, progress=print):
@@ -655,6 +674,7 @@ def run(params, progress=print):
             return None
 
     out_lines = ["SEARN digest  --  {}  ({})".format(stamp, mode), ""]
+    visible = []          # what gets posted visible on the JIRA ticket
     for key in keys:
         progress("  SEARN {} ...".format(key))
         issue, err = jira_client.get_issue(key, fields=_ISSUE_FIELDS)
@@ -665,7 +685,13 @@ def run(params, progress=print):
         comments, cerr = jira_client.get_comments(key)
         if cerr:
             progress("  [!] {} comments: {}".format(key, cerr))
-        out_lines += build_searn(issue, comments)
+        block = build_searn(issue, comments)
+        out_lines += block
+        if mode == "ticket":
+            visible.append(visible_summary(block))
+        else:
+            visible.append("{}  {}".format(
+                key, ((issue.get("fields") or {}).get("summary") or "")[:110]))
 
     import os
     ts_file = datetime.datetime.now().strftime("%Y%m%d_%H%M")
@@ -674,6 +700,24 @@ def run(params, progress=print):
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(out_lines))
     progress("\n[Done] Report: {}".format(out_path))
+
+    # Optional JIRA post -- same behaviour as the Autotester: visible summary,
+    # full digest in a collapsed panel, and the .txt attached.
+    jira_ticket = (params.get("jira_ticket") or "").strip().upper()
+    if jira_ticket:
+        progress("\n[JIRA] Posting to {} ...".format(jira_ticket))
+        if mode == "ticket":
+            intro = "SEARN digest of {}, run {}.".format(keys[0], stamp)
+            title = "SEARN -- {}".format(keys[0])
+        else:
+            intro = "SEARN digest ({}; {} ticket(s)), run {}.".format(
+                mode.replace("_", " "), len(keys), stamp)
+            title = "SEARN -- {} ticket(s)".format(len(keys))
+        ok, msg = jira_client.post_report(
+            jira_ticket, intro, title, "\n".join(out_lines),
+            attach_path=out_path, summary_text="\n".join(visible))
+        progress("[JIRA] {}".format(msg) if ok else "[JIRA] FAILED: {}".format(msg))
+
     if params.get("open_when_done"):
         try:
             os.startfile(out_path)
@@ -734,6 +778,11 @@ def self_test(verbose=True):
     chk("Telamon ticket captured", p["Telamon"]["tickets"], ["RE-200000044"])
     chk("Ribbon case captured", p["Ribbon"]["tickets"], ["260112345"])
     chk("internal Management engaged", "Management" in internal, True)
+
+    vis = visible_summary(build_searn(issue, comments))
+    chk("JIRA-visible part has SUMMARY + NEXT ACTION, not ACTIONS/REFERRALS",
+        ("SUMMARY:" in vis and "NEXT ACTION:" in vis
+         and "ACTIONS (" not in vis and "REFERRALS:" not in vis), True)
 
     # wrap, not truncate
     long_c = [{"author": "P", "created": "2026-12-01T09:00:00.000-0700",
