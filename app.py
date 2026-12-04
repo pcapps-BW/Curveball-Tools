@@ -55,6 +55,7 @@ import ospf_stability
 import ixc_stability
 import card_alarms
 import bcr_1800_check
+import searn
 import secure_config
 
 from device_base import CredentialError
@@ -65,7 +66,7 @@ app = Flask(__name__)
 
 # Shown next to the "Built by P. Capps" watermark on every page.
 # Bump this with each release (keep in sync with CHANGELOG.md).
-APP_VERSION = "v2.71"
+APP_VERSION = "v2.72"
 
 
 @app.context_processor
@@ -453,13 +454,14 @@ TOOL_URLS = {
     "ixc_stability":         "/tools/ixc-stability",
     "card_alarms":           "/tools/card-alarms",
     "bcr_1800_check":        "/tools/bcr-1800-check",
+    "searn":                 "/tools/searn",
     "sor_collect":           "/tools/sor",
 }
 _TOOL_MODULES = [
     autotester_standalone, npt1250_discovery, ds1_pms, fiber_util,
     ospf_events, health_check, gsx_perfmon, interface_check, mux_loop_script,
     ds1_gsx_test, morning_check, site_sweep, ospf_stability, ixc_stability,
-    card_alarms, bcr_1800_check, sor_collect,
+    card_alarms, bcr_1800_check, searn, sor_collect,
 ]
 
 
@@ -477,6 +479,8 @@ TOOL_CATEGORIES = [
          "health_check"]),
     ("GSX & Test Builders",
         ["gsx_perfmon", "mux_loop_script", "ds1_gsx_test"]),
+    ("Jira & Tickets",
+        ["searn"]),
     ("Inventory",
         ["sor_collect"]),
 ]
@@ -1011,6 +1015,38 @@ def api_card_alarms_run():
     # Warn after 20 min for a large fleet.
     job_id = _launch_job("Card Alarms Sweep", 1200,
                           lambda: card_alarms.run(params))
+    return jsonify(job_id=job_id)
+
+
+# ---- SEARN (Jira Ticket Digest) ------------------------------------------
+
+@app.route("/tools/searn")
+def page_searn():
+    info = searn.TOOL_INFO
+    return render_template("searn.html",
+                            tool_title=info["name"], tool_desc=info["desc"])
+
+
+@app.route("/api/searn/run", methods=["POST"])
+def api_searn_run():
+    f = request.form
+    mode = (f.get("mode") or "ticket").strip()
+    if mode not in ("ticket", "assigned_inprogress", "assigned_all"):
+        return jsonify(error="Pick a valid mode."), 400
+    ticket = (f.get("ticket") or "").strip().upper()
+    if mode == "ticket" and not searn.jira_client.valid_ticket(ticket):
+        return jsonify(error="Enter a valid ticket key (e.g. NOE-5339)."), 400
+    params = {
+        "mode":           mode,
+        "ticket":         ticket,
+        "assignee":       (f.get("assignee") or "").strip(),
+        "open_when_done": f.get("open_when_done") == "on",
+    }
+    # One ticket is quick; an assignee queue can be dozens of tickets, each with
+    # a comments pull -- give it headroom.
+    warn = 300 if mode == "ticket" else 900
+    job_id = _launch_job("SEARN {}".format(ticket or mode), warn,
+                          lambda: searn.run(params))
     return jsonify(job_id=job_id)
 
 

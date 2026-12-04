@@ -140,6 +140,145 @@ def valid_ticket(ticket):
     return bool(TICKET_RE.match((ticket or "").strip().upper()))
 
 
+# ── Read / search (added for SEARN) ─────────────────────────────────────────────
+# jira_client has only ever POSTED (comments, attachments). SEARN needs to READ:
+# search by JQL and pull a ticket's fields + comments. Same Basic auth
+# (email:token) the posting path uses -- the token is the user's own, so
+# `assignee = currentUser()` resolves to them.
+
+def _jira_cred(email=None, token=None):
+    """Base64 'email:token' for Basic auth, or None if no creds are available."""
+    if not (email and token):
+        ce, ct = load_jira_config()
+        email = email or ce
+        token = token or ct
+    if not (email and token):
+        return None
+    return base64.b64encode("{}:{}".format(email, token).encode("ascii")).decode("ascii")
+
+
+def _read_headers(cred):
+    return {"Authorization": "Basic {}".format(cred),
+            "Accept": "application/json", "Content-Type": "application/json"}
+
+
+def adf_to_text(node):
+    """Flatten an Atlassian Document Format (ADF) body to plain text.
+
+    Jira v3 returns comment/description bodies as ADF JSON, not text. This walks
+    the tree collecting text nodes and puts newlines after block-level nodes, so
+    a comment reads the way a human wrote it. Never raises; '' on anything odd.
+    """
+    if node is None:
+        return ""
+    if isinstance(node, str):
+        return node
+    t = node.get("type")
+    if t == "text":
+        return node.get("text", "") or ""
+    parts = [adf_to_text(c) for c in (node.get("content") or [])]
+    txt = "".join(parts)
+    if t in ("paragraph", "heading", "listItem", "blockquote", "codeBlock",
+             "tableRow", "rule"):
+        txt += "\n"
+    elif t == "hardBreak":
+        txt += "\n"
+    return txt
+
+
+def search_issues(jql, fields=None, max_results=50, email=None, token=None):
+    """
+    Run a JQL search. Returns (issues_list, error).
+
+    Defensive about the endpoint: Atlassian is migrating off the classic
+    `GET /rest/api/3/search` to `POST /rest/api/3/search/jql`. Try the new one
+    first, fall back to the classic, return issues from whichever answers 200 --
+    so this keeps working whichever the instance still serves. Confirm live.
+    """
+    cred = _jira_cred(email, token)
+    if not cred:
+        return [], "Missing JIRA credentials."
+    fields = fields or ["summary", "status", "assignee", "updated", "priority"]
+    hdrs = _read_headers(cred)
+    # 1) current endpoint (POST /search/jql)
+    try:
+        r = requests.post("{}/rest/api/3/search/jql".format(JIRA_BASE),
+                          json={"jql": jql, "fields": fields,
+                                "maxResults": max_results},
+                          headers=hdrs, timeout=30)
+        if r.status_code == 200:
+            return r.json().get("issues", []) or [], None
+    except Exception:
+        pass
+    # 2) classic endpoint (GET /search)
+    try:
+        r = requests.get("{}/rest/api/3/search".format(JIRA_BASE),
+                         params={"jql": jql, "fields": ",".join(fields),
+                                 "maxResults": max_results},
+                         headers=hdrs, timeout=30)
+        if r.status_code == 200:
+            return r.json().get("issues", []) or [], None
+        return [], "JIRA search failed: HTTP {} {}".format(
+            r.status_code, (r.text or "")[:150])
+    except Exception as e:
+        return [], "JIRA search error: {}: {}".format(type(e).__name__, e)
+
+
+def get_issue(key, fields=None, email=None, token=None):
+    """Fetch one issue's fields. Returns (issue_dict, error)."""
+    cred = _jira_cred(email, token)
+    if not cred:
+        return None, "Missing JIRA credentials."
+    params = {}
+    if fields:
+        params["fields"] = ",".join(fields)
+    try:
+        r = requests.get("{}/rest/api/3/issue/{}".format(JIRA_BASE, key),
+                         params=params, headers=_read_headers(cred), timeout=30)
+        if r.status_code == 200:
+            return r.json(), None
+        return None, "JIRA get {} failed: HTTP {} {}".format(
+            key, r.status_code, (r.text or "")[:120])
+    except Exception as e:
+        return None, "JIRA get {} error: {}: {}".format(key, type(e).__name__, e)
+
+
+def get_comments(key, email=None, token=None, max_total=120):
+    """
+    All comments on an issue, oldest-first. Returns (list, error) where each is
+    {author, created, body}. body is ADF flattened to text.
+    """
+    cred = _jira_cred(email, token)
+    if not cred:
+        return [], "Missing JIRA credentials."
+    out, start = [], 0
+    hdrs = _read_headers(cred)
+    try:
+        while start < max_total:
+            r = requests.get(
+                "{}/rest/api/3/issue/{}/comment".format(JIRA_BASE, key),
+                params={"startAt": start, "maxResults": 50, "orderBy": "created"},
+                headers=hdrs, timeout=30)
+            if r.status_code != 200:
+                return out, "JIRA comments {} failed: HTTP {}".format(
+                    key, r.status_code)
+            data = r.json()
+            batch = data.get("comments", []) or []
+            for c in batch:
+                out.append({
+                    "author":  ((c.get("author") or {}).get("displayName") or "?"),
+                    "created": c.get("created", "") or "",
+                    "body":    adf_to_text(c.get("body")).strip(),
+                })
+            total = data.get("total", len(out))
+            start += len(batch)
+            if not batch or start >= total:
+                break
+    except Exception as e:
+        return out, "JIRA comments {} error: {}: {}".format(key, type(e).__name__, e)
+    return out, None
+
+
 def _build_adf(host_1250, ds1_count, results_text, pm_text, summary_text=None):
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     content = [

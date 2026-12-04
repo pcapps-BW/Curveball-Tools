@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}SEARN -- Curveball Tools{% endblock %}
+{% block content %}
+<h1>SEARN &mdash; Jira Ticket Digest</h1>
+<div class="sub">Distills a NOE ticket into five sections &mdash; <b>S</b>ummary,
+  <b>E</b>scalation, <b>A</b>ctions, <b>R</b>eferrals, <b>N</b>ext action &mdash; so you
+  can see where it stands at a glance. Rule-based (no AI): sections come from the
+  ticket's fields and comments. Read-only; uses your stored JIRA credentials.</div>
+
+<div class="panel">
+  <form id="runForm" data-run-url="/api/searn/run">
+
+    <label>What to digest</label>
+    <div class="checkbox-row" style="flex-direction:column;align-items:flex-start;gap:8px;">
+      <span><input type="radio" id="m1" name="mode" value="ticket" checked>
+        <label for="m1" style="display:inline;">One ticket</label></span>
+      <span><input type="radio" id="m2" name="mode" value="assigned_inprogress">
+        <label for="m2" style="display:inline;">Assigned to me &mdash; In Progress only</label></span>
+      <span><input type="radio" id="m3" name="mode" value="assigned_all">
+        <label for="m3" style="display:inline;">Assigned to me &mdash; all open</label></span>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="ticket">Ticket (for &ldquo;One ticket&rdquo;)</label>
+        <input type="text" id="ticket" name="ticket" placeholder="NOE-5339">
+      </div>
+      <div>
+        <label for="assignee">Assignee (for the &ldquo;Assigned&rdquo; modes)</label>
+        <input type="text" id="assignee" name="assignee" placeholder="blank = me">
+      </div>
+    </div>
+    <div class="hint">Leave Assignee blank to use your own queue. Enter a teammate's
+      JIRA email to digest theirs.</div>
+
+    <div class="checkbox-row">
+      <input type="checkbox" id="openWhenDone" name="open_when_done">
+      <label for="openWhenDone">Open report when done</label>
+    </div>
+    <div class="hint">Only works when this server is running on your own machine.</div>
+
+    <button type="submit">Run SEARN</button>
+    <div class="field-error" id="formError"></div>
+  </form>
+</div>
+
+{% include "_job_panels.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='job.js') }}"></script>
+<script>
+  initJobForm('runForm');
+</script>
+{% endblock %}

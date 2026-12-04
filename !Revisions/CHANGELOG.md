@@ -15,6 +15,41 @@ that's bitten this project before.
 
 ---
 
+## v2.72 — 2026-12-04
+
+### New tool: SEARN (Jira Ticket Digest) — TODO #6
+
+Scrapes a NOE ticket (or an assignee's queue) and distills it into five sections
+-- **S**ummary, **E**scalation, **A**ctions, **R**eferrals, **N**ext action -- so a
+NOC engineer sees where a ticket stands at a glance. This is the "SEARN" item
+from the October list; the dispatch audit (done by hand earlier) was the proof of
+value.
+
+- **Rule-based, not AI.** It lives in the pure-Python web app (no LLM), so the
+  sections are derived deterministically from the ticket's fields + comments:
+  status/age -> Escalation, the recent comment log -> Actions, vendor/party
+  keyword matches (Telamon, Zayo, Peerless, LEC, IXC, Optimum, Type II...) ->
+  Referrals, the latest forward-looking comment line -> Next action. A fast,
+  consistent digest -- not written-from-scratch prose.
+- **Modes:** one ticket (NOE-5339), assigned-to-me + In Progress, or assigned +
+  all open. `assignee` defaults to the JIRA token's own user (currentUser());
+  a teammate's email digests theirs.
+- **Read-only.** New read/search helpers in `jira_client.py` (`search_issues`,
+  `get_issue`, `get_comments`, `adf_to_text`) -- the client had only ever POSTED
+  before. Same Basic auth (email:token) the posting path uses. The search is
+  endpoint-defensive (tries POST /search/jql, falls back to the classic GET
+  /search) since Atlassian is migrating those.
+- Wired as a card under a new "Jira & Tickets" home-page group (order 14), route
+  `/tools/searn`, `searn.html`. Off-box `--self-test` covers the five-section
+  build, referral/escalation/next-action extraction, the Done-ticket case, the
+  JQL shapes, and ADF->text.
+
+Confirm-live note: the search endpoint (POST /search/jql vs classic GET) and the
+exact JQL field shapes are the thing to verify on the first real run -- the token
+and auth are the proven ones from the posting path.
+
+---
+
 ## v2.71 — 2026-12-02
 
 ### XCONNECT check extended to the 1250 <-> 1800 segment (TODO #1)
