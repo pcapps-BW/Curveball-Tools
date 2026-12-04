@@ -590,21 +590,6 @@ def build_searn(issue, comments):
     return lines
 
 
-def visible_summary(block_lines):
-    """The part of one ticket's digest that is posted VISIBLE on a JIRA ticket:
-    the SUMMARY and NEXT ACTION sections. The full digest goes in the collapsed
-    panel and the attached .txt."""
-    out, keep = [], False
-    for ln in block_lines:
-        if ln.startswith("  SUMMARY:") or ln.startswith("  NEXT ACTION:"):
-            keep = True
-        elif ln.startswith("  ESCALATION:"):
-            keep = False
-        if keep:
-            out.append(ln)
-    return "\n".join(l for l in out).strip("\n")
-
-
 # ── JQL for the assignee modes ──────────────────────────────────────────────────
 
 def _assignee_clause(assignee):
@@ -674,7 +659,6 @@ def run(params, progress=print):
             return None
 
     out_lines = ["SEARN digest  --  {}  ({})".format(stamp, mode), ""]
-    visible = []          # what gets posted visible on the JIRA ticket
     for key in keys:
         progress("  SEARN {} ...".format(key))
         issue, err = jira_client.get_issue(key, fields=_ISSUE_FIELDS)
@@ -685,13 +669,7 @@ def run(params, progress=print):
         comments, cerr = jira_client.get_comments(key)
         if cerr:
             progress("  [!] {} comments: {}".format(key, cerr))
-        block = build_searn(issue, comments)
-        out_lines += block
-        if mode == "ticket":
-            visible.append(visible_summary(block))
-        else:
-            visible.append("{}  {}".format(
-                key, ((issue.get("fields") or {}).get("summary") or "")[:110]))
+        out_lines += build_searn(issue, comments)
 
     import os
     ts_file = datetime.datetime.now().strftime("%Y%m%d_%H%M")
@@ -701,8 +679,9 @@ def run(params, progress=print):
         fh.write("\n".join(out_lines))
     progress("\n[Done] Report: {}".format(out_path))
 
-    # Optional JIRA post -- same behaviour as the Autotester: visible summary,
-    # full digest in a collapsed panel, and the .txt attached.
+    # Optional JIRA post. The comment is ONLY the one-line intro; all digest
+    # data lives in the collapsed panel (and the attached .txt) so the ticket
+    # thread stays short (pcapps, 2026-12-04).
     jira_ticket = (params.get("jira_ticket") or "").strip().upper()
     if jira_ticket:
         progress("\n[JIRA] Posting to {} ...".format(jira_ticket))
@@ -715,7 +694,7 @@ def run(params, progress=print):
             title = "SEARN -- {} ticket(s)".format(len(keys))
         ok, msg = jira_client.post_report(
             jira_ticket, intro, title, "\n".join(out_lines),
-            attach_path=out_path, summary_text="\n".join(visible))
+            attach_path=out_path)
         progress("[JIRA] {}".format(msg) if ok else "[JIRA] FAILED: {}".format(msg))
 
     if params.get("open_when_done"):
@@ -778,11 +757,6 @@ def self_test(verbose=True):
     chk("Telamon ticket captured", p["Telamon"]["tickets"], ["RE-200000044"])
     chk("Ribbon case captured", p["Ribbon"]["tickets"], ["260112345"])
     chk("internal Management engaged", "Management" in internal, True)
-
-    vis = visible_summary(build_searn(issue, comments))
-    chk("JIRA-visible part has SUMMARY + NEXT ACTION, not ACTIONS/REFERRALS",
-        ("SUMMARY:" in vis and "NEXT ACTION:" in vis
-         and "ACTIONS (" not in vis and "REFERRALS:" not in vis), True)
 
     # wrap, not truncate
     long_c = [{"author": "P", "created": "2026-12-01T09:00:00.000-0700",

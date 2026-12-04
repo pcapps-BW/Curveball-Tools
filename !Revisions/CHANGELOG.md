@@ -15,6 +15,18 @@ that's bitten this project before.
 
 ---
 
+## v2.77 — 2026-12-04
+
+### SEARN: JIRA comment is the one-line intro only
+
+The first live post put the SUMMARY and NEXT ACTION sections visibly in the
+comment above the collapsed panel. pcapps wants the thread kept short: the
+comment is now just "SEARN digest of NOE-XXXX, run <timestamp>." and all digest
+data is in the expand panel (plus the attached .txt). Applies to the assigned
+modes too. `visible_summary()` removed.
+
+---
+
 ## v2.76 — 2026-12-04
 
 ### SEARN: "post to" ticket auto-fills from the Ticket field
