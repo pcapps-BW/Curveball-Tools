@@ -15,6 +15,40 @@ that's bitten this project before.
 
 ---
 
+## v2.73 — 2026-12-04
+
+### SEARN: Summary, Escalation, Referrals and Next Action reworked (first live run)
+
+First live run (NOE-5764) read well structurally but pcapps flagged four things.
+
+- **Next Action was wrong.** It searched backwards for any "pending/will" line and
+  returned a 12/02 comment over a newer 12/04 one, and ignored the status the
+  engineer keeps in the ticket title. Now: the forward-looking clause of the
+  TITLE's status segment first ("Pending Dispatch Scheduled @ 12/4 - 0900AM"),
+  else the NEWEST comment only -- never an older comment over a newer one. The
+  latest note is always printed beside it, plus an owner.
+- **Summary** is now four labelled lines: what's broken (title issue + LATA/city),
+  device (hostname from `Hostname:` / CLI prompts / CLLI tokens, IPs, slot/DS1),
+  done so far (update count + the last five gists, CLI paste lines skipped), and
+  next step + owner (assignee, "with <party>" when the step involves one).
+- **Escalation** is per party from the notes: `<party> <their ticket#> <level>`,
+  where level is "2nd level" / "tier 2" / "to <whom>" when the notes say so and
+  "no escalation noted" otherwise. Adds internal teams engaged (IP Engineering,
+  CAPP, TAC, Provisioning, Management) and internal refs (CHG/INC/RITM).
+- **Referrals** is a contact card per party: contact name, phone, email, their
+  ticket#, and email thread subject -- one place to look before reaching out.
+  Each item is attributed to the party on the same line, else the party the
+  comment is about; anything found but not attributable is listed separately
+  rather than dropped. The description is read too (it was not before).
+
+Still rule-based. Contact-name and thread detection are pattern matches on how
+the team writes notes ("Telamon - John Landis", "Rachel Davis (Zayo)",
+"Thread: ...", a quoted subject after "Email sent"); a note phrased differently
+will show "-" for that field. Self-test pins the NOE-5764 case and an
+IXC-escalation case modelled on NOE-2723.
+
+---
+
 ## v2.72 — 2026-12-04
 
 ### New tool: SEARN (Jira Ticket Digest) — TODO #6

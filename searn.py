@@ -53,10 +53,9 @@ TOOL_INFO = {
 }
 
 # Outside parties a NOC ticket gets handed to. (display name, match regex).
-# Case-insensitive; the regex is matched against comment text.
 _PARTIES = [
     ("Telamon",       r'telamon'),
-    ("Zayo",          r'\bzayo\b'),
+    ("Zayo",          r'\bzayo\b|\bzyo\b'),
     ("Peerless",      r'peerless'),
     ("Uniti",         r'\buniti\b'),
     ("Frontier/FTR",  r'\bftr\b|frontier'),
@@ -77,25 +76,58 @@ _PARTIES = [
     ("Type II",       r'type\s*(ii|ll|2)\b'),
     ("NCC",           r'\bncc\b'),
 ]
+# Role words rather than companies: when a line names a company too, the
+# company gets the attribution ("Zayo NCC" -> Zayo, not NCC).
+_GENERIC = {"LEC", "IXC", "Type II", "NCC"}
 
-# A line that signals the ticket is waiting on someone / escalated.
-_ESC_RE = re.compile(
-    r'\b(waiting on|pending|awaiting|escalat|\beta\b|no response|follow[\s-]?up|'
-    r'will update|on hold|blocked|engaged|reached out|requested update|dispatch)',
-    re.IGNORECASE)
+# Internal teams (Bandwidth side) that get engaged on a ticket.
+_INTERNAL = [
+    ("IP Engineering", r'\bip\s?eng'),
+    ("CAPP",           r'\bcapp\b'),
+    ("TAC",            r'\btac\b'),
+    ("Provisioning",   r'provisioning'),
+    ("Management",     r'\bmr\.\s|\bms\.\s|\bmanager\b|\bmanagement\b'),
+]
 
-# A line that signals a next step.
 _NEXT_RE = re.compile(
     r'\b(next|will |plan to|planning|scheduled|follow[\s-]?up|eta|pending|'
-    r'awaiting|need to|to be|going to|should|monitor)',
-    re.IGNORECASE)
+    r'awaiting|need to|to be|going to|monitor)', re.IGNORECASE)
+
+_PHONE_RE = re.compile(r'(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)')
+_EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
+_TKT_SPECIFIC = [
+    re.compile(r'##\s*([A-Za-z]{1,6}-\d{4,})\s*##'),
+    re.compile(r'\b(TTN-\d{6,})\b', re.IGNORECASE),
+    re.compile(r'\b((?:INC|CHG|RITM|CS)\d{5,})\b', re.IGNORECASE),
+]
+# "<keyword> ... <token with 4+ digits>" within a short distance.
+_TKT_KEYWORD = re.compile(
+    r'\b(?:ticket|tkt|case|rma|reference|ref|request id)\b[^\n]{0,25}?'
+    r'\b((?=(?:[A-Za-z-]*\d){4})[A-Za-z0-9][A-Za-z0-9-]{4,})', re.IGNORECASE)
+_OWN_JIRA = re.compile(r'^(NOE|IP|CAPP|NOP|TDM)-\d+$', re.IGNORECASE)
+_TIMEISH  = re.compile(r'^\d{3,4}(am|pm)$|^\d{4}-\d{2}-\d{2}$', re.IGNORECASE)
+_INTERNAL_REF = re.compile(r'^(INC|CHG|RITM)\d+', re.IGNORECASE)
+
+_THREAD_LABEL = re.compile(r'(?:subject|thread)\s*:\s*(.+)', re.IGNORECASE)
+_QUOTED = re.compile(r'[“"]([^”"\n]{15,})[”"]')
+
+_LEVEL_RE = re.compile(
+    r'\b((?:1st|2nd|3rd|first|second|third)\s+(?:level|tier)|'
+    r'(?:tier|level)\s*[1-4]\b)', re.IGNORECASE)
+_ESC_TO_RE = re.compile(r'escalat\w*\s+(?:up\s+)?(?:to|with)\s+([^.;\n]{3,70})',
+                        re.IGNORECASE)
+
+_CLI_NOISE = re.compile(r'^\S+@\S+[>#]|^CMD:|^RP/\d', re.IGNORECASE)
+_NAME_STOP = {"email", "ticket", "bridge", "colo", "meet", "repair", "support",
+              "request", "fix", "info", "called", "dispatch", "scheduled",
+              "team", "thread", "side", "has", "is", "tech", "technician",
+              "ncc", "rma", "status", "case", "the", "and", "with", "for"}
 
 
-# ── date helpers ────────────────────────────────────────────────────────────────
+# ── date / text helpers ─────────────────────────────────────────────────────────
 
 def _parse_dt(s):
-    """Jira timestamp (e.g. '2026-11-03T11:02:16.802-0700') -> aware datetime,
-    or None. Tolerant of the no-colon timezone and of missing milliseconds."""
+    """Jira timestamp ('2026-11-03T11:02:16.802-0700') -> datetime, or None."""
     if not s:
         return None
     try:
@@ -117,67 +149,265 @@ def _mmddyy(s):
     return dt.strftime("%m/%d/%y") if dt else "?"
 
 
-def _days_since(s, now=None):
+def _days_since(s):
     dt = _parse_dt(s)
     if not dt:
         return None
-    now = now or datetime.datetime.now(dt.tzinfo) if dt.tzinfo else (now or datetime.datetime.now())
+    now = datetime.datetime.now(dt.tzinfo) if dt.tzinfo else datetime.datetime.now()
     try:
         return (now - dt).days
     except Exception:
         return None
 
 
-def _first_line(text, limit=140):
+def _first_line(text, limit=140, skip_noise=False):
     for ln in (text or "").splitlines():
         ln = ln.strip()
-        if ln:
-            return ln[:limit] + ("..." if len(ln) > limit else "")
+        if not ln or (skip_noise and _CLI_NOISE.search(ln)):
+            continue
+        return ln[:limit] + ("..." if len(ln) > limit else "")
     return ""
 
 
-# ── section extraction ──────────────────────────────────────────────────────────
-
-def extract_referrals(comments):
-    """Which outside parties appear, with the date each was last mentioned.
-    Returns [(party, last_mmddyy), ...] most-recent-first."""
-    seen = {}
-    for c in comments:
-        body = c.get("body", "") or ""
-        for name, pat in _PARTIES:
-            if re.search(pat, body, re.IGNORECASE):
-                seen[name] = c.get("created", "")   # later comments overwrite
-    rows = [(name, _mmddyy(dt)) for name, dt in seen.items()]
-    rows.sort(key=lambda r: r[1], reverse=True)
-    return rows
+def _add(lst, val):
+    val = (val or "").strip()
+    if val and val not in lst:
+        lst.append(val)
 
 
-def latest_line_matching(comments, regex):
-    """The most recent comment line matching `regex`. Returns (mmddyy, author,
-    line) or None. Searches newest comment first."""
-    for c in reversed(comments):
-        for ln in (c.get("body", "") or "").splitlines():
-            ln = ln.strip()
-            if ln and regex.search(ln):
-                return (_mmddyy(c.get("created", "")), c.get("author", "?"),
-                        ln[:200])
-    return None
+def _parties_in(text):
+    """Parties named in text. Company names win over role words."""
+    found = [n for n, pat in _PARTIES if re.search(pat, text or "", re.IGNORECASE)]
+    specific = [n for n in found if n not in _GENERIC]
+    return specific or found
 
+
+# ── the ticket title (engineer-maintained) ──────────────────────────────────────
+
+def parse_title(summary):
+    """
+    NOE titles are structured and kept current by the engineer:
+        L326 | Toledo, OH | ts3 Card Alarm | <status notes> @ 12/4 - 0900AM
+    Returns {lata, location, issue, status}. `status` is the trailing segment
+    when there are 4+ segments -- the engineer's own current-state line.
+    """
+    parts = [p.strip() for p in re.split(r'\s*\|\s*', summary or "") if p.strip()]
+    out = {"lata": "", "location": "", "issue": summary or "", "status": ""}
+    if len(parts) >= 3 and re.match(r'^\*?L?\d{3}', parts[0]):
+        out["lata"], out["location"] = parts[0].lstrip("*"), parts[1]
+        if len(parts) >= 4:
+            out["issue"]  = " | ".join(parts[2:-1])
+            out["status"] = parts[-1]
+        else:
+            out["issue"] = parts[2]
+    return out
+
+
+def next_from_status(status):
+    """The forward-looking clause of the title's status segment, or ''."""
+    clauses = [c.strip() for c in re.split(r'(?<=[.;])\s+|,\s+(?=[A-Z])', status or "")
+               if c.strip()]
+    for c in reversed(clauses):
+        if _NEXT_RE.search(c):
+            return c
+    return ""
+
+
+# ── devices ─────────────────────────────────────────────────────────────────────
+
+def find_devices(text):
+    """Hostnames / IPs / slots named in the ticket text (description+comments)."""
+    hosts, ips, slots = [], [], []
+    for m in re.finditer(r'hostname\s*:\s*([A-Za-z0-9.\-]+)', text, re.IGNORECASE):
+        _add(hosts, m.group(1))
+    for m in re.finditer(r'\b[\w.]+@([A-Za-z][A-Za-z0-9.\-]{4,})[>#]', text):
+        _add(hosts, m.group(1))
+    for m in re.finditer(r'\b([A-Z]{6}[A-Z0-9]{5})\b', text):
+        if re.search(r'\d', m.group(1)):          # a CLLI has digits; a word doesn't
+            _add(hosts, m.group(1))
+    for m in re.finditer(r'\b([A-Z]{3}GSX\d{2})\b', text, re.IGNORECASE):
+        _add(hosts, m.group(1).upper())
+    for m in re.finditer(r'\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b', text):
+        _add(ips, m.group(1))
+    for m in re.finditer(r'\b(?:ds1-)?(ts\d+(?:/\d+)?)\b', text, re.IGNORECASE):
+        _add(slots, m.group(1).lower())
+    return hosts[:3], ips[:2], slots[:4]
+
+
+# ── referrals + escalation (one attribution pass) ───────────────────────────────
+
+def _tickets_in(line):
+    scrub = _PHONE_RE.sub(" ", line)
+    out = []
+    for rx in _TKT_SPECIFIC:
+        for m in rx.finditer(scrub):
+            _add(out, m.group(1).upper())
+    for m in _TKT_KEYWORD.finditer(scrub):
+        tok = m.group(1)
+        if _OWN_JIRA.match(tok) or _TIMEISH.match(tok):
+            continue
+        _add(out, tok.upper())
+    return out
+
+
+def _contacts_in(line, party_pat):
+    names = []
+    pats = [
+        r'(?:{p})\s*[-/:]\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)',
+        r'([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s*\(\s*(?:{p})\s*\)',
+        r'\b([A-Z][A-Za-z]+)\s*/\s*(?:{p})',
+    ]
+    if party_pat:
+        for p in pats:
+            for m in re.finditer(p.format(p=party_pat), line, re.IGNORECASE):
+                names.append(m.group(1))
+    for m in re.finditer(r'([A-Z][a-z]+\s[A-Z][a-z]+)\s*(?:[-@:,]|at)?\s*'
+                         r'\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}', line):
+        names.append(m.group(1))
+    clean = []
+    for n in names:
+        words = n.split()
+        if any(w.lower() in _NAME_STOP for w in words):
+            continue
+        if any(re.search(pat, n, re.IGNORECASE) for _, pat in _PARTIES):
+            continue
+        _add(clean, " ".join(w.capitalize() for w in words))
+    return clean
+
+
+def collect_referrals(description, comments):
+    """
+    One pass over the description + comments, attributing every phone, email,
+    ticket number, contact name, email thread and escalation note to the party
+    it sits with (same line first, else the party the comment is about).
+
+    Returns (parties, internal, loose):
+      parties  {name: {tickets, contacts, phones, emails, threads, last, esc}}
+      internal {team: last_mmddyy}
+      loose    {tickets, phones, emails, threads}  -- found but not attributable
+    """
+    parties, internal = {}, {}
+    loose = {"tickets": [], "phones": [], "emails": [], "threads": []}
+    pat_of = dict(_PARTIES)
+
+    def rec(name):
+        return parties.setdefault(name, {"tickets": [], "contacts": [], "phones": [],
+                                         "emails": [], "threads": [], "last": "",
+                                         "esc": None})
+
+    blocks = ([{"created": "", "author": "(description)", "body": description}]
+              if description else []) + list(comments)
+    for b in blocks:
+        body, when = b.get("body", "") or "", b.get("created", "")
+        block_parties = _parties_in(body)
+        for p in block_parties:
+            r = rec(p)
+            if when:
+                r["last"] = when
+        current = block_parties[0] if len(block_parties) == 1 else None
+        prev = ""
+        for raw in body.splitlines():
+            ln = raw.strip()
+            if not ln:
+                continue
+            lp = _parties_in(ln)
+            if lp:
+                current = lp[0]
+            targets = lp or ([current] if current else [])
+
+            for team, tpat in _INTERNAL:
+                # "manager/management" next to a vendor name is usually THEIR
+                # management; "Mr./Ms. <name>" is ours either way.
+                if re.search(tpat, ln, re.IGNORECASE) and not (
+                        team == "Management" and lp
+                        and not re.search(r'\bm[rs]\.\s', ln, re.IGNORECASE)):
+                    internal[team] = _mmddyy(when) if when else "desc"
+
+            tickets = _tickets_in(ln)
+            phones  = [m.group(0).strip() for m in _PHONE_RE.finditer(ln)]
+            emails  = [m.group(0).rstrip('.') for m in _EMAIL_RE.finditer(ln)]
+            threads = []
+            m = _THREAD_LABEL.search(ln)
+            if m:
+                threads.append(m.group(1).strip(' “”"*'))
+            elif "email" in (ln + " " + prev).lower() or "thread" in (ln + " " + prev).lower():
+                threads += [q.group(1).strip() for q in _QUOTED.finditer(ln)]
+
+            for t in threads:
+                tp = _parties_in(t) or targets
+                if tp:
+                    for p in tp:
+                        _add(rec(p)["threads"], t)
+                else:
+                    _add(loose["threads"], t)
+
+            if targets:
+                for p in targets:
+                    r = rec(p)
+                    for t in tickets:
+                        if _INTERNAL_REF.match(t):
+                            _add(loose["tickets"], t)
+                        else:
+                            _add(r["tickets"], t)
+                    for ph in phones:
+                        _add(r["phones"], ph)
+                    for e in emails:
+                        _add(r["emails"], e)
+                    for n in _contacts_in(ln, pat_of.get(p)):
+                        _add(r["contacts"], n)
+                    lvl = _LEVEL_RE.search(ln)
+                    to  = _ESC_TO_RE.search(ln)
+                    if lvl or to or re.search(r'escalat', ln, re.IGNORECASE):
+                        what = (lvl.group(1) if lvl else
+                                ("to " + to.group(1).strip()) if to else "escalated")
+                        r["esc"] = (what, _mmddyy(when) if when else "desc")
+            else:
+                for t in tickets:
+                    _add(loose["tickets"], t)
+                for ph in phones:
+                    _add(loose["phones"], ph)
+                for e in emails:
+                    _add(loose["emails"], e)
+            prev = ln
+    return parties, internal, loose
+
+
+# ── the report ──────────────────────────────────────────────────────────────────
 
 def build_searn(issue, comments):
     """Assemble the five sections for one issue. Returns a list of report lines."""
     f = issue.get("fields", {}) or {}
     key = issue.get("key", "?")
     summary = (f.get("summary") or "").strip()
+    desc_raw = f.get("description")
+    description = (jira_client.adf_to_text(desc_raw) if isinstance(desc_raw, dict)
+                   else (desc_raw or "")).strip()
     status = ((f.get("status") or {}).get("name") or "?")
     cat = (((f.get("status") or {}).get("statusCategory") or {}).get("name") or "?")
     assignee = ((f.get("assignee") or {}).get("displayName") or "Unassigned")
     priority = ((f.get("priority") or {}).get("name") or "?")
-    updated = f.get("updated", "")
-    age = _days_since(updated)
+    age = _days_since(f.get("updated", ""))
     is_done = cat.lower() == "done"
 
+    title = parse_title(summary)
     newest = comments[-1] if comments else None
+    all_text = "\n".join([summary, description] + [c.get("body", "") for c in comments])
+    hosts, ips, slots = find_devices(all_text)
+    parties, internal, loose = collect_referrals(description, comments)
+
+    # Next step: the engineer's own status line in the title first, then the
+    # NEWEST comment only -- never an older comment over a newer one.
+    nxt = next_from_status(title["status"])
+    nxt_src = "ticket title"
+    if not nxt and newest:
+        for ln in (newest.get("body", "") or "").splitlines():
+            if ln.strip() and _NEXT_RE.search(ln) and not _CLI_NOISE.search(ln.strip()):
+                nxt, nxt_src = ln.strip()[:200], "latest comment"
+                break
+    with_parties = [p for p in _parties_in(nxt) if p in parties] if nxt else []
+    if nxt and re.search(r'dispatch', nxt, re.IGNORECASE) and "Telamon" in parties:
+        _add(with_parties, "Telamon")
+    owner = assignee + (" (with {})".format(", ".join(with_parties)) if with_parties else "")
 
     lines = []
     sep = "=" * 64
@@ -190,25 +420,55 @@ def build_searn(issue, comments):
 
     # S -- Summary
     lines.append("  SUMMARY:")
-    lines.append("    {}".format(summary or "(no summary field)"))
-    if newest:
-        lines.append("    Current state: {}".format(_first_line(newest.get("body", ""))))
+    where = ", ".join(x for x in (title["lata"], title["location"]) if x)
+    lines.append("    What's broken : {}{}".format(
+        title["issue"] or "(not stated)", "  ({})".format(where) if where else ""))
+    dev = ", ".join(hosts) if hosts else "not named in the ticket"
+    extra = []
+    if ips:
+        extra.append(", ".join(ips))
+    if slots:
+        extra.append("slot/DS1 " + ", ".join(slots))
+    lines.append("    Device        : {}{}".format(
+        dev, "  [{}]".format("; ".join(extra)) if extra else ""))
+    gists = [g for g in (_first_line(c.get("body", ""), 80, skip_noise=True)
+                         for c in comments) if g]
+    if gists:
+        first = _mmddyy(comments[0].get("created", ""))
+        lines.append("    Done so far   : {} update(s) since {}".format(len(comments), first))
+        for g in gists[-5:]:
+            lines.append("                    - {}".format(g))
+    else:
+        lines.append("    Done so far   : nothing logged in comments yet")
+    if is_done:
+        lines.append("    Next / owner  : none -- ticket is {}".format(status))
+    else:
+        lines.append("    Next / owner  : {}  --  owner: {}".format(
+            nxt or "not stated (see latest note below)", owner))
     lines.append("")
 
     # E -- Escalation
     lines.append("  ESCALATION:")
-    if is_done:
-        lines.append("    Ticket is {} [{}] -- not escalated.".format(status, cat))
+    stale = (not is_done and age is not None and age >= 3)
+    lines.append("    Ticket: {} [{}]{}".format(
+        status, cat, "  -- no update in {}d".format(age) if stale else ""))
+    esc_rows = [(n, r) for n, r in parties.items() if r["esc"] or r["tickets"]]
+    if esc_rows:
+        for n, r in esc_rows:
+            lvl = ("{} ({})".format(r["esc"][0], r["esc"][1]) if r["esc"]
+                   else "no escalation noted")
+            lines.append("    {:<13} {:<22} {}".format(
+                n, ", ".join(r["tickets"]) or "(no tkt# in notes)", lvl))
     else:
-        stale = (age is not None and age >= 3)
-        lines.append("    {} [{}]{}".format(
-            status, cat,
-            "  -- no update in {}d".format(age) if stale else ""))
-        esc = latest_line_matching(comments, _ESC_RE)
-        if esc:
-            lines.append("    Waiting on (last {}, {}): {}".format(esc[0], esc[1], esc[2]))
-        else:
-            lines.append("    No explicit 'waiting on / pending' note found in comments.")
+        lines.append("    No external ticket or escalation noted in the ticket.")
+    if internal:
+        lines.append("    Internal teams engaged: {}".format(
+            ", ".join("{} ({})".format(t, d) for t, d in internal.items())))
+    else:
+        lines.append("    Internal teams engaged: none noted")
+    refs = [t for t in loose["tickets"] if _INTERNAL_REF.match(t)]
+    if refs:
+        lines.append("    Internal refs: {}".format(", ".join(refs)))
     lines.append("")
 
     # A -- Actions
@@ -226,12 +486,28 @@ def build_searn(issue, comments):
 
     # R -- Referrals
     lines.append("  REFERRALS:")
-    refs = extract_referrals(comments)
-    if refs:
-        for name, last in refs:
-            lines.append("    {:<14} -- last mentioned {}".format(name, last))
+    if parties:
+        order = sorted(parties.items(),
+                       key=lambda kv: (kv[1]["last"] or ""), reverse=True)
+        for n, r in order:
+            lines.append("    {}  (last mentioned {})".format(
+                n, _mmddyy(r["last"]) if r["last"] else "description only"))
+            lines.append("        Contact : {}".format(", ".join(r["contacts"]) or "-"))
+            lines.append("        Phone   : {}".format(", ".join(r["phones"]) or "-"))
+            lines.append("        Email   : {}".format(", ".join(r["emails"]) or "-"))
+            lines.append("        Ticket# : {}".format(", ".join(r["tickets"]) or "-"))
+            lines.append("        Thread  : {}".format(
+                " || ".join(r["threads"]) or "-"))
     else:
         lines.append("    None detected.")
+    left = [("Ticket#", [t for t in loose["tickets"] if not _INTERNAL_REF.match(t)]),
+            ("Phone", loose["phones"]), ("Email", loose["emails"]),
+            ("Thread", loose["threads"])]
+    if any(v for _, v in left):
+        lines.append("    Not tied to a party:")
+        for label, vals in left:
+            if vals:
+                lines.append("        {:<8}: {}".format(label, ", ".join(vals)))
     lines.append("")
 
     # N -- Next action
@@ -239,14 +515,16 @@ def build_searn(issue, comments):
     if is_done:
         lines.append("    Resolved/closed ({}) -- no action.".format(status))
     else:
-        nxt = latest_line_matching(comments, _NEXT_RE)
         if nxt:
-            lines.append("    (from {}, {}) {}".format(nxt[0], nxt[1], nxt[2]))
-        elif newest:
-            lines.append("    (latest comment {}) {}".format(
-                _mmddyy(newest.get("created", "")), _first_line(newest.get("body", ""))))
+            lines.append("    {}   (from {})".format(nxt, nxt_src))
         else:
-            lines.append("    No comments -- next step unclear; review the ticket.")
+            lines.append("    Not stated in the ticket title or the latest comment.")
+        lines.append("    Owner: {}".format(owner))
+        if newest:
+            lines.append("    Latest note ({}, {}): {}".format(
+                _mmddyy(newest.get("created", "")), newest.get("author", "?"),
+                _first_line(newest.get("body", ""), 160, skip_noise=True)
+                or _first_line(newest.get("body", ""), 160)))
     lines.append("")
     return lines
 
@@ -272,6 +550,7 @@ def build_jql(mode, assignee=None):
 
 
 _FIELDS = ["summary", "status", "assignee", "updated", "priority"]
+_ISSUE_FIELDS = _FIELDS + ["description"]
 
 
 # ── Entry points ─────────────────────────────────────────────────────────────────
@@ -317,7 +596,7 @@ def run(params, progress=print):
     out_lines = ["SEARN digest  --  {}  ({})".format(stamp, mode), ""]
     for key in keys:
         progress("  SEARN {} ...".format(key))
-        issue, err = jira_client.get_issue(key, fields=_FIELDS)
+        issue, err = jira_client.get_issue(key, fields=_ISSUE_FIELDS)
         if err or not issue:
             out_lines += ["=" * 64, "  SEARN  --  {}".format(key),
                           "  [!] could not read ticket: {}".format(err or "no data"), ""]
@@ -353,49 +632,84 @@ def self_test(verbose=True):
         elif verbose:
             print("  ok  {} = {!r}".format(label, got))
 
-    issue = {"key": "NOE-5339", "fields": {
-        "summary": "L920 | New Haven, CT | PEERLESS | H2H Testing Continues @ 11/2 - 1205PM",
+    # ---- the real NOE-5764 shape (2026-12-04) ----
+    issue = {"key": "NOE-5764", "fields": {
+        "summary": "L326 | Toledo, OH | ts3 Card Alarm | Card Replacement. "
+                   "Replacement Part Delivered. Pending Dispatch Scheduled @ 12/4 - 0900AM",
+        "description": "Hostname: TOLDOH21326\nCard-Ctrl-Fail on ts3 mse1-32",
         "status": {"name": "In Progress", "statusCategory": {"name": "In Progress"}},
-        "assignee": {"displayName": "Richard Atkins"},
-        "priority": {"name": "High"}, "updated": "2026-11-03T11:02:16.802-0700"}}
+        "assignee": {"displayName": "Phillip Capps"},
+        "priority": {"name": "Minor"}, "updated": "2026-12-04T09:00:00.000-0700"}}
     comments = [
-        {"author": "Richard Atkins", "created": "2026-10-20T09:00:00.000-0600",
-         "body": "Telamon scheduled. Waiting on LEC to confirm the colo-meet. ETA pending."},
-        {"author": "Richard Atkins", "created": "2026-11-02T12:05:00.000-0700",
-         "body": "JAMES/TELAMON CALLED IN -- provided a loop at the shelf and the 1250 came up.\nPeerless confirmed GSX up. Colo-meet complete. Will monitor over the weekend."},
+        {"author": "Phillip Capps", "created": "2026-12-01T08:00:00.000-0700",
+         "body": "pcapps@TOLDOH21326> show chassis status\nslot ts3 failed"},
+        {"author": "Phillip Capps", "created": "2026-12-01T09:00:00.000-0700",
+         "body": "Nothing is built to ts3 at this time. Mr. Barlow has requested a Ribbon "
+                 "request to push for RMA vs card reset. Opening case 260112345 with Ribbon."},
+        {"author": "Phillip Capps", "created": "2026-12-01T10:00:00.000-0700",
+         "body": "Telamon ticket: ##RE-200000044##"},
+        {"author": "Phillip Capps", "created": "2026-12-02T10:00:00.000-0700",
+         "body": "Ribbon RMA status shows pending return. Added note to RMA confirming "
+                 "replacement part will be shipped first."},
+        {"author": "Phillip Capps", "created": "2026-12-04T08:00:00.000-0700",
+         "body": "Replacement has been delivered."},
     ]
-    lines = build_searn(issue, comments)
-    blob = "\n".join(lines)
+    blob = "\n".join(build_searn(issue, comments))
     chk("has all five sections",
         all(s in blob for s in ("SUMMARY:", "ESCALATION:", "ACTIONS", "REFERRALS:", "NEXT ACTION:")),
         True)
-    refs = dict(extract_referrals(comments))
-    chk("Telamon referral detected", "Telamon" in refs, True)
-    chk("Peerless referral detected", "Peerless" in refs, True)
-    chk("LEC referral detected", "LEC" in refs, True)
-    esc = latest_line_matching(comments, _ESC_RE)
-    chk("escalation line found", esc is not None, True)
-    nxt = latest_line_matching(comments, _NEXT_RE)
-    chk("next-action picks the newest forward line ('Will monitor')",
-        nxt is not None and "monitor" in nxt[2].lower(), True)
+    t = parse_title(issue["fields"]["summary"])
+    chk("title issue", t["issue"], "ts3 Card Alarm")
+    chk("title location", t["location"], "Toledo, OH")
+    chk("next step comes from the title, not an old comment",
+        next_from_status(t["status"]), "Pending Dispatch Scheduled @ 12/4 - 0900AM")
+    chk("stale 12/02 'pending return' is NOT the next action",
+        "pending return" in blob.split("NEXT ACTION:")[1].split("Latest note")[0], False)
+    chk("latest note is the newest comment",
+        "Latest note (12/04/26, Phillip Capps): Replacement has been delivered." in blob, True)
+    chk("owner names Telamon for a dispatch", "owner: Phillip Capps (with Telamon)" in blob, True)
+    chk("device found", "TOLDOH21326" in blob.split("Device")[1].split("\n")[0], True)
+    p, internal, loose = collect_referrals(issue["fields"]["description"], comments)
+    chk("Telamon ticket captured", p["Telamon"]["tickets"], ["RE-200000044"])
+    chk("Ribbon case captured", p["Ribbon"]["tickets"], ["260112345"])
+    chk("internal Management engaged", "Management" in internal, True)
+
+    # ---- the NOE-2723 shape: IXC ticket, contact, phone, thread, escalation ----
+    c2 = [
+        {"author": "R", "created": "2025-10-16T11:06:00.000-0600",
+         "body": "Email sent to Zayo to confirm Circuit Size/MTU configuration.\n\n"
+                 "“MDLDTXMU | ETYX/396658//ZYO - Configuration Validation | Midland, TX | NOE-2723”"},
+        {"author": "R", "created": "2025-10-20T12:34:00.000-0600",
+         "body": "Zayo opened ticket to investigate TTN-0009141917"},
+        {"author": "R", "created": "2025-10-31T06:08:00.000-0600",
+         "body": "Rachel Davis (Zayo) is working Change order. Rachel Davis - (573) 259-1507"},
+        {"author": "R", "created": "2025-11-04T07:47:00.000-0700",
+         "body": "Zayo ticket escalated to 2nd level. Engaged IPEng for review."},
+        {"author": "C", "created": "2026-01-07T14:18:00.000-0700",
+         "body": "Ran emergency change CHG0113163 to lower MTU to 1500"},
+    ]
+    p2, int2, loose2 = collect_referrals("", c2)
+    z = p2["Zayo"]
+    chk("IXC ticket number", z["tickets"], ["TTN-0009141917"])
+    chk("IXC contact name", "Rachel Davis" in z["contacts"], True)
+    chk("IXC phone", z["phones"], ["(573) 259-1507"])
+    chk("IXC email thread", len(z["threads"]) == 1 and "Configuration Validation" in z["threads"][0], True)
+    chk("IXC escalation level", z["esc"][0].lower(), "2nd level")
+    chk("internal team engaged", "IP Engineering" in int2, True)
+    chk("CHG is an internal ref, not a party ticket", "CHG0113163" in loose2["tickets"], True)
+    chk("own Jira key is not a vendor ticket", any("NOE-2723" == x for x in z["tickets"]), False)
 
     # Done ticket -> no escalation / no next action.
     done = {"key": "NOE-1", "fields": {"summary": "x",
             "status": {"name": "Closed", "statusCategory": {"name": "Done"}},
             "assignee": {"displayName": "Y"}, "priority": {"name": "Low"},
             "updated": "2026-11-01T00:00:00.000-0600"}}
-    dblob = "\n".join(build_searn(done, []))
-    chk("done ticket -> no action", "no action." in dblob, True)
-    chk("done ticket -> not escalated", "not escalated" in dblob, True)
+    chk("done ticket -> no action", "no action." in "\n".join(build_searn(done, [])), True)
 
-    # JQL shapes.
     chk("in-progress JQL", build_jql("assigned_inprogress", ""),
         'assignee = currentUser() AND statusCategory = "In Progress" ORDER BY updated DESC')
-    chk("all-open JQL with assignee",
-        build_jql("assigned_all", "jdoe@bandwidth.com"),
+    chk("all-open JQL with assignee", build_jql("assigned_all", "jdoe@bandwidth.com"),
         'assignee = "jdoe@bandwidth.com" AND statusCategory != Done ORDER BY updated DESC')
-
-    # ADF flatten.
     adf = {"type": "doc", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": "Hello"}]},
         {"type": "paragraph", "content": [{"type": "text", "text": "World"}]}]}
@@ -404,8 +718,8 @@ def self_test(verbose=True):
     print()
     if fails:
         print("FAILED:")
-        for f in fails:
-            print("  " + f)
+        for x in fails:
+            print("  " + x)
         return False
     print("All searn self-tests passed.")
     return True
