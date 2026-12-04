@@ -31,6 +31,7 @@ Built by P. Capps.
 """
 
 import re
+import textwrap
 import datetime
 
 import platform_paths
@@ -116,6 +117,55 @@ _LEVEL_RE = re.compile(
     r'(?:tier|level)\s*[1-4]\b)', re.IGNORECASE)
 _ESC_TO_RE = re.compile(r'escalat\w*\s+(?:up\s+)?(?:to|with)\s+([^.;\n]{3,70})',
                         re.IGNORECASE)
+
+# Shipping carriers and tracking numbers (RMA parts in transit).
+_CARRIERS = [("FedEx", r'fed\s?ex'), ("UPS", r'\bups\b'), ("USPS", r'\busps\b'),
+             ("DHL", r'\bdhl\b')]
+_TRACK_RE = re.compile(r'\b(1Z[0-9A-Z]{16}|\d(?:[ -]?\d){9,25})\b', re.IGNORECASE)
+
+# How a party is actually reached, when it is not by a named person/phone.
+# Ribbon is worked through its support portal, not by phone (pcapps 2026-12-04).
+_PARTY_DEFAULTS = {
+    "Ribbon": {"contact": "https://ribboncommunications.com/services/ribbon-support-portal",
+               "phone": "n/a -- portal only"},
+}
+
+WRAP = 100
+
+
+def _wrap(prefix, text, width=WRAP):
+    """Wrap `text` after `prefix`, continuation lines aligned under the text.
+    Nothing is truncated -- long notes wrap instead of ending in '...'."""
+    text = " ".join((text or "").split())
+    if not text:
+        return [prefix.rstrip()]
+    return textwrap.wrap(text, width=width, initial_indent=prefix,
+                         subsequent_indent=" " * len(prefix),
+                         break_long_words=False, break_on_hyphens=False) or [prefix.rstrip()]
+
+
+def find_shipments(description, comments):
+    """Carrier + tracking number pairs from the notes. Returns
+    [(carrier, tracking, mmddyy)], newest last. A tracking number is only taken
+    from a line that names a carrier or says 'tracking'."""
+    out, seen = [], set()
+    blocks = ([{"created": "", "body": description}] if description else []) + list(comments)
+    for b in blocks:
+        block_carrier = next((n for n, p in _CARRIERS
+                              if re.search(p, b.get("body", "") or "", re.IGNORECASE)), None)
+        for ln in (b.get("body", "") or "").splitlines():
+            carrier = next((n for n, p in _CARRIERS if re.search(p, ln, re.IGNORECASE)), None)
+            if not carrier and not re.search(r'tracking', ln, re.IGNORECASE):
+                continue
+            for m in _TRACK_RE.finditer(_PHONE_RE.sub(" ", ln)):
+                num = re.sub(r'[ -]', '', m.group(1)).upper()
+                if len(num) < 10 or num in seen:
+                    continue
+                seen.add(num)
+                out.append((carrier or block_carrier or "carrier not named", num,
+                            _mmddyy(b.get("created", "")) if b.get("created") else "desc"))
+    return out
+
 
 _CLI_NOISE = re.compile(r'^\S+@\S+[>#]|^CMD:|^RP/\d', re.IGNORECASE)
 _NAME_STOP = {"email", "ticket", "bridge", "colo", "meet", "repair", "support",
@@ -238,6 +288,8 @@ def find_devices(text):
 
 def _tickets_in(line):
     scrub = _PHONE_RE.sub(" ", line)
+    if re.search(r'tracking|fed\s?ex|\bups\b|\busps\b|\bdhl\b', line, re.IGNORECASE):
+        scrub = _TRACK_RE.sub(" ", scrub)
     out = []
     for rx in _TKT_SPECIFIC:
         for m in rx.finditer(scrub):
@@ -394,6 +446,7 @@ def build_searn(issue, comments):
     all_text = "\n".join([summary, description] + [c.get("body", "") for c in comments])
     hosts, ips, slots = find_devices(all_text)
     parties, internal, loose = collect_referrals(description, comments)
+    shipments = find_shipments(description, comments)
 
     # Next step: the engineer's own status line in the title first, then the
     # NEWEST comment only -- never an older comment over a newer one.
@@ -431,19 +484,19 @@ def build_searn(issue, comments):
         extra.append("slot/DS1 " + ", ".join(slots))
     lines.append("    Device        : {}{}".format(
         dev, "  [{}]".format("; ".join(extra)) if extra else ""))
-    gists = [g for g in (_first_line(c.get("body", ""), 80, skip_noise=True)
+    gists = [g for g in (_first_line(c.get("body", ""), 2000, skip_noise=True)
                          for c in comments) if g]
     if gists:
         first = _mmddyy(comments[0].get("created", ""))
         lines.append("    Done so far   : {} update(s) since {}".format(len(comments), first))
         for g in gists[-5:]:
-            lines.append("                    - {}".format(g))
+            lines += _wrap("                    - ", g)
     else:
         lines.append("    Done so far   : nothing logged in comments yet")
     if is_done:
         lines.append("    Next / owner  : none -- ticket is {}".format(status))
     else:
-        lines.append("    Next / owner  : {}  --  owner: {}".format(
+        lines += _wrap("    Next / owner  : ", "{}  --  owner: {}".format(
             nxt or "not stated (see latest note below)", owner))
     lines.append("")
 
@@ -466,6 +519,12 @@ def build_searn(issue, comments):
             ", ".join("{} ({})".format(t, d) for t, d in internal.items())))
     else:
         lines.append("    Internal teams engaged: none noted")
+    if shipments:
+        lines.append("    Shipping:")
+        for carrier, num, when in shipments:
+            lines.append("      {:<18} {}   (noted {})".format(carrier, num, when))
+    else:
+        lines.append("    Shipping: no carrier / tracking number noted")
     refs = [t for t in loose["tickets"] if _INTERNAL_REF.match(t)]
     if refs:
         lines.append("    Internal refs: {}".format(", ".join(refs)))
@@ -476,10 +535,10 @@ def build_searn(issue, comments):
         min(6, len(comments)), len(comments)))
     if comments:
         for c in list(reversed(comments))[:6]:
-            lines.append("    {}  {:<18}  {}".format(
+            lines += _wrap("    {}  {:<18}  ".format(
                 _mmddyy(c.get("created", "")),
-                (c.get("author", "?") or "?")[:18],
-                _first_line(c.get("body", ""), 120)))
+                (c.get("author", "?") or "?")[:18]),
+                _first_line(c.get("body", ""), 2000))
     else:
         lines.append("    (no comments)")
     lines.append("")
@@ -492,12 +551,14 @@ def build_searn(issue, comments):
         for n, r in order:
             lines.append("    {}  (last mentioned {})".format(
                 n, _mmddyy(r["last"]) if r["last"] else "description only"))
-            lines.append("        Contact : {}".format(", ".join(r["contacts"]) or "-"))
-            lines.append("        Phone   : {}".format(", ".join(r["phones"]) or "-"))
+            dflt = _PARTY_DEFAULTS.get(n, {})
+            contact = ", ".join(r["contacts"] + ([dflt["contact"]] if dflt.get("contact") else []))
+            lines.append("        Contact : {}".format(contact or "-"))
+            lines.append("        Phone   : {}".format(
+                ", ".join(r["phones"]) or dflt.get("phone") or "-"))
             lines.append("        Email   : {}".format(", ".join(r["emails"]) or "-"))
             lines.append("        Ticket# : {}".format(", ".join(r["tickets"]) or "-"))
-            lines.append("        Thread  : {}".format(
-                " || ".join(r["threads"]) or "-"))
+            lines += _wrap("        Thread  : ", " || ".join(r["threads"]) or "-")
     else:
         lines.append("    None detected.")
     left = [("Ticket#", [t for t in loose["tickets"] if not _INTERNAL_REF.match(t)]),
@@ -516,15 +577,15 @@ def build_searn(issue, comments):
         lines.append("    Resolved/closed ({}) -- no action.".format(status))
     else:
         if nxt:
-            lines.append("    {}   (from {})".format(nxt, nxt_src))
+            lines += _wrap("    ", "{}   (from {})".format(nxt, nxt_src))
         else:
             lines.append("    Not stated in the ticket title or the latest comment.")
         lines.append("    Owner: {}".format(owner))
         if newest:
-            lines.append("    Latest note ({}, {}): {}".format(
-                _mmddyy(newest.get("created", "")), newest.get("author", "?"),
-                _first_line(newest.get("body", ""), 160, skip_noise=True)
-                or _first_line(newest.get("body", ""), 160)))
+            lines += _wrap("    Latest note ({}, {}): ".format(
+                _mmddyy(newest.get("created", "")), newest.get("author", "?")),
+                _first_line(newest.get("body", ""), 2000, skip_noise=True)
+                or _first_line(newest.get("body", ""), 2000))
     lines.append("")
     return lines
 
@@ -667,12 +728,31 @@ def self_test(verbose=True):
         "pending return" in blob.split("NEXT ACTION:")[1].split("Latest note")[0], False)
     chk("latest note is the newest comment",
         "Latest note (12/04/26, Phillip Capps): Replacement has been delivered." in blob, True)
-    chk("owner names Telamon for a dispatch", "owner: Phillip Capps (with Telamon)" in blob, True)
+    chk("owner names Telamon for a dispatch", "Owner: Phillip Capps (with Telamon)" in blob, True)
     chk("device found", "TOLDOH21326" in blob.split("Device")[1].split("\n")[0], True)
     p, internal, loose = collect_referrals(issue["fields"]["description"], comments)
     chk("Telamon ticket captured", p["Telamon"]["tickets"], ["RE-200000044"])
     chk("Ribbon case captured", p["Ribbon"]["tickets"], ["260112345"])
     chk("internal Management engaged", "Management" in internal, True)
+
+    # wrap, not truncate
+    long_c = [{"author": "P", "created": "2026-12-01T09:00:00.000-0700",
+               "body": "word " * 60 + "ENDMARK"}]
+    lb = "\n".join(build_searn(issue, long_c))
+    chk("long notes wrap (nothing cut off)", "ENDMARK" in lb and "..." not in lb.split("ACTIONS")[1], True)
+    chk("no line over the wrap width (+title lines)",
+        max(len(l) for l in lb.split("ACTIONS")[1].splitlines()) <= WRAP, True)
+    # shipping
+    ship = find_shipments("", [
+        {"created": "2026-12-03T10:00:00.000-0700",
+         "body": "Ribbon shipped replacement via FedEx. Tracking: 7712 3456 7890"},
+        {"created": "2026-12-03T11:00:00.000-0700", "body": "Call me at 740-602-0033"}])
+    chk("FedEx tracking captured", ship, [("FedEx", "771234567890", "12/03/26")])
+    chk("tracking number is not a party ticket",
+        collect_referrals("", [{"created": "2026-12-03T10:00:00.000-0700",
+            "body": "Ribbon case shipped via FedEx tracking 771234567890"}])[0]["Ribbon"]["tickets"], [])
+    chk("Ribbon is reached via the portal, not phone",
+        "ribbon-support-portal" in blob and "n/a -- portal only" in blob, True)
 
     # ---- the NOE-2723 shape: IXC ticket, contact, phone, thread, escalation ----
     c2 = [

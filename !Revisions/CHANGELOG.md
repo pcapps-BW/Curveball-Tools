@@ -15,6 +15,30 @@ that's bitten this project before.
 
 ---
 
+## v2.74 — 2026-12-04
+
+### SEARN: word wrap, shipping/tracking, Ribbon portal contact
+
+Second live run on NOE-5764 -- content was right, three presentation gaps.
+
+- **Wrap instead of truncate.** "Done so far", Actions, Thread, Next Action and
+  the latest note were cut at a fixed length with "...". They now wrap at 100
+  columns with continuation lines aligned under the text; nothing is cut off.
+- **Shipping in Escalation.** Carrier (FedEx / UPS / USPS / DHL) and tracking
+  number are pulled from the notes and listed under Escalation. A number is only
+  taken from a line that names a carrier or says "tracking", and a tracking
+  number is no longer eligible to be read as a vendor ticket number.
+- **Ribbon contact.** Ribbon is worked through its support portal, not by phone,
+  so its referral card now shows the portal URL as the contact and
+  "n/a -- portal only" for phone (`_PARTY_DEFAULTS`). pcapps' note said "For
+  Telamon", but the URL is Ribbon's portal and Telamon already had a named
+  contact and phone, so it was applied to Ribbon -- to be confirmed.
+
+Tracking detection is built on the common formats (12-22 digit numbers, UPS
+1Z...), not on the actual FedEx note in NOE-5764, which was not available here.
+
+---
+
 ## v2.73 — 2026-12-04
 
 ### SEARN: Summary, Escalation, Referrals and Next Action reworked (first live run)
