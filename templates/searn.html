@@ -39,9 +39,9 @@
     </div>
     <div id="jiraTicketWrap" style="display:none;">
       <label for="jira_ticket">JIRA ticket to post to (NOE-XXXX)</label>
-      <input type="text" id="jira_ticket" name="jira_ticket" placeholder="blank = the ticket being digested">
-      <div class="hint" style="margin-left:0;">One-ticket mode: leave blank to post on that same ticket.
-        Assigned modes: a ticket is required.</div>
+      <input type="text" id="jira_ticket" name="jira_ticket" placeholder="NOE-1234">
+      <div class="hint" style="margin-left:0;">Fills in from the Ticket field above; change it to post somewhere else.
+        Assigned modes: enter the ticket to post the digest to.</div>
     </div>
 
     <div class="checkbox-row">
@@ -63,5 +63,21 @@
 <script>
   initJobForm('runForm');
   initJiraToggle('addJira', 'jiraTicketWrap');
+
+  // Auto-fill the "post to" ticket from the Ticket field when the box is ticked.
+  // It keeps following the Ticket field until the user types their own value
+  // in the post-to field; clearing that field hands control back.
+  (function () {
+    var box = document.getElementById('addJira');
+    var src = document.getElementById('ticket');
+    var dst = document.getElementById('jira_ticket');
+    var manual = false;
+    function fill() {
+      if (box.checked && !manual) { dst.value = src.value.trim().toUpperCase(); }
+    }
+    box.addEventListener('change', fill);
+    src.addEventListener('input', fill);
+    dst.addEventListener('input', function () { manual = dst.value.trim() !== ''; });
+  })();
 </script>
 {% endblock %}

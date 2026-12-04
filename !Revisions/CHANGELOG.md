@@ -15,6 +15,17 @@ that's bitten this project before.
 
 ---
 
+## v2.76 — 2026-12-04
+
+### SEARN: "post to" ticket auto-fills from the Ticket field
+
+Ticking "Post results to JIRA" now copies the Ticket field into the post-to
+field, and it keeps following the Ticket field until the user types a different
+value there (clearing it hands control back). Template-only; the server-side
+"blank means the digested ticket" fallback is unchanged.
+
+---
+
 ## v2.75 — 2026-12-04
 
 ### SEARN: post the digest to JIRA (same as the Autotester)
